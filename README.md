@@ -1,0 +1,61 @@
+# Arachne (desktop)
+
+A private job-search tracker. Your career is a web, not a straight line: Arachne keeps every job, contact, resume
+and follow-up connected in one place. Your data is saved automatically as a file on this computer.
+No account, no cloud, no Claude.
+
+## Setup (once)
+1. Install **Node.js (LTS)** from https://nodejs.org (check with `node -v`).
+2. Open a terminal **inside this folder** and run:
+   ```
+   npm install
+   npm start        # opens the app so you can try it
+   ```
+3. Build the installer (optional):
+   ```
+   npm run dist
+   ```
+   The installer appears in the `dist` folder (`.exe` on Windows, `.dmg` on Mac, `.AppImage` on Linux).
+   Build on the same type of computer you will use it on.
+
+**First-launch warning:** the app isn't code-signed, so your computer will warn about an unknown developer.
+Windows: *More info → Run anyway*. Mac: right-click the app → *Open*.
+
+## Coming from JobHunt (the earlier name)
+Nothing to do. On first launch Arachne copies your jobs from the old `JobHunt` data folder into its own.
+The old folder is left untouched as a safety net, so you can delete it later once you are happy.
+Your columns keep their names; the old default colors are refreshed to the new palette.
+
+## Where your data lives
+Settings → **Open folder** takes you there. Default locations:
+- Windows: `%APPDATA%\Arachne\`
+- Mac: `~/Library/Application Support/Arachne/`
+- Linux: `~/.config/Arachne/`
+
+`arachne-data.json` is your data. `backups/` holds safety copies (one per launch, one every ~10 minutes of editing,
+and one before any big deletion; newest 40 kept). `npm start` and the installed app share the same folder.
+
+## Restore from a backup
+Close Arachne, copy a file from `backups/` over `arachne-data.json`, reopen. If the data file is ever damaged,
+the app restores the newest good backup by itself.
+
+## Using it
+- **Ctrl/Cmd+Z** undo, **Ctrl+Y** redo (also the ↶ ↷ buttons). **N** new job, **/** search.
+- **Bookmarklet:** Settings → drag "Save to Arachne" to your browser's bookmarks bar. On a job page click it,
+  then in Arachne click **＋ Add job** → *Paste from bookmarklet*. (A bookmarklet saved under the old name still works.)
+- Scanning is offline and rule-based (no AI). It fills title, company, location, salary, work type, skills, experience,
+  education/GPA, responsibilities, qualifications, benefits, bonus/equity, visa/clearance, dates and job ID.
+  Fields it can't find are outlined in orange. Check everything before saving.
+- Add a posting link to a job and open it from the 🔗 on the card or the **Open posting** button.
+- Dashboard → **Your web** shows how many jobs sit in each stage.
+- Jobs from earlier versions load automatically; new fields just start empty.
+
+## Updating the app
+Replace `index.html` (or other files), run `npm run dist`, reinstall. Your data folder is untouched.
+
+## Version notes
+- v2.0: renamed to Arachne; new red/blue/white web theme, sidebar icons, flatter cards, "Your web" chart,
+  new default stages (Saved, Applied, Screening, Interviewing, Offer, Closed) for fresh installs, automatic move of
+  old JobHunt data.
+- v1.2: job posting link.
+- v1.1: richer scanner (responsibilities, qualifications, education/GPA, bonus/equity, visa/clearance, dates, job ID).

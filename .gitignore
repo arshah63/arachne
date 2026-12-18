@@ -1,0 +1,7 @@
+node_modules/
+dist/
+.DS_Store
+*.log
+npm-debug.log*
+# Your job data lives in the app's own data folder, never in this project.
+arachne-data.json

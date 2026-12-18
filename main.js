@@ -69,6 +69,28 @@ ipcMain.handle('save', (e, s) => saveData(s));
 ipcMain.on('save-sync', (e, s) => { e.returnValue = saveData(s); });
 ipcMain.on('info', e => { e.returnValue = { dir, file: FILE, backups: BK }; });
 ipcMain.on('open-dir', () => shell.openPath(dir));
+
+// ---- Resume files: copies are kept in <data folder>/resumes. Files are never deleted by the app.
+const RES = path.join(dir, 'resumes');
+const RES_EXT = ['.pdf', '.doc', '.docx', '.rtf', '.txt', '.odt', '.pages'];
+const safeRes = n => (typeof n === 'string' && /^[a-z0-9]+\.[a-z0-9]+$/i.test(n)) ? path.join(RES, n) : null; // no path tricks
+ipcMain.handle('resume-add', (e, name, bytes) => {
+  try {
+    const ext = path.extname(String(name || '')).toLowerCase();
+    if (!RES_EXT.includes(ext) || !bytes || !bytes.length || bytes.length > 25 * 1024 * 1024) return null;
+    fs.mkdirSync(RES, { recursive: true });
+    const file = Date.now().toString(36) + Math.random().toString(36).slice(2, 8) + ext;
+    fs.writeFileSync(path.join(RES, file), Buffer.from(bytes));
+    return { file };
+  } catch (err) { return null; }
+});
+ipcMain.handle('resume-open', async (e, f) => {
+  const p = safeRes(f);
+  if (!p || !fs.existsSync(p)) return false;
+  return (await shell.openPath(p)) === '';
+});
+ipcMain.on('resume-reveal', (e, f) => { const p = safeRes(f); if (p && fs.existsSync(p)) shell.showItemInFolder(p); });
+ipcMain.on('resumes-dir', () => { fs.mkdirSync(RES, { recursive: true }); shell.openPath(RES); });
 ipcMain.handle('clip', () => clipboard.readText());
 
 if (!app.requestSingleInstanceLock()) app.quit(); // two copies writing one file would clash
@@ -90,6 +112,6 @@ app.whenReady().then(() => {
   });
   win.loadFile('index.html');
   win.webContents.setWindowOpenHandler(({ url }) => { if (/^https?:/.test(url)) shell.openExternal(url); return { action: 'deny' }; });
-  win.webContents.on('will-navigate', (e, url) => { if (!url.startsWith('file:')) { e.preventDefault(); if (/^https?:/.test(url)) shell.openExternal(url); } });
+  win.webContents.on('will-navigate', (e, url) => { if (url !== win.webContents.getURL()) { e.preventDefault(); if (/^https?:/.test(url)) shell.openExternal(url); } });
 });
 app.on('window-all-closed', () => app.quit());

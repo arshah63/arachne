@@ -26,13 +26,21 @@ Nothing to do. On first launch Arachne copies your jobs from the old `JobHunt` d
 The old folder is left untouched as a safety net, so you can delete it later once you are happy.
 Your columns keep their names; the old default colors are refreshed to the new palette.
 
+## Resumes
+- **Resumes** page → drop a PDF or Word file (or click to browse). Arachne keeps its own copy, so nothing depends on a Google Drive link.
+- **Default resume:** new jobs start with it. Change it per job in **Add job** (the Resume picker also has "+ Add a resume file…") or in a job's Overview tab.
+- **Attach to jobs…** ticks many jobs at once. **New version…** swaps in an updated file; every job using that resume opens the new one, and older files stay under *Previous versions*.
+- **Open** (on the Resumes page, the job's panel, or the 📄 on a card) opens the file in your normal app. **Show in folder** reveals it.
+- Old Google Drive links keep working. Use *Add a link instead*, or **Attach file…** on a link-only resume.
+- Files up to 25 MB; PDF, Word, RTF, TXT, ODT, Pages. Arachne never deletes resume files by itself.
+
 ## Where your data lives
 Settings → **Open folder** takes you there. Default locations:
 - Windows: `%APPDATA%\Arachne\`
 - Mac: `~/Library/Application Support/Arachne/`
 - Linux: `~/.config/Arachne/`
 
-`arachne-data.json` is your data. `backups/` holds safety copies (one per launch, one every ~10 minutes of editing,
+`arachne-data.json` is your data. `resumes/` holds your resume files (back this folder up along with the data file; the automatic `backups/` copies cover only the data file). `backups/` holds safety copies (one per launch, one every ~10 minutes of editing,
 and one before any big deletion; newest 40 kept). `npm start` and the installed app share the same folder.
 
 ## Restore from a backup
@@ -54,6 +62,7 @@ the app restores the newest good backup by itself.
 Replace `index.html` (or other files), run `npm run dist`, reinstall. Your data folder is untouched.
 
 ## Version notes
+- v2.1: resume files stored inside the app (drag and drop), default resume, new versions, attach to many jobs, resume picker in Add job.
 - v2.0: renamed to Arachne; new red/blue/white web theme, sidebar icons, flatter cards, "Your web" chart,
   new default stages (Saved, Applied, Screening, Interviewing, Offer, Closed) for fresh installs, automatic move of
   old JobHunt data.

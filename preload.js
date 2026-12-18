@@ -6,5 +6,9 @@ contextBridge.exposeInMainWorld('desk', {
   saveSync: s => ipcRenderer.sendSync('save-sync', s),
   info: () => ipcRenderer.sendSync('info'),
   openDir: () => ipcRenderer.send('open-dir'),
-  clip: () => ipcRenderer.invoke('clip')
+  clip: () => ipcRenderer.invoke('clip'),
+  resumeAdd: (name, bytes) => ipcRenderer.invoke('resume-add', name, bytes),
+  resumeOpen: f => ipcRenderer.invoke('resume-open', f),
+  resumeReveal: f => ipcRenderer.send('resume-reveal', f),
+  resumesDir: () => ipcRenderer.send('resumes-dir')
 });

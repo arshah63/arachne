@@ -119,25 +119,28 @@ function nVersions(p) {
 }
 const nVer = (p, name) => (typeof name === 'string' && name === path.basename(name) && /\.xlsx$/i.test(name)) ? path.join(nVdir(p), name) : null;
 
-function nFind() { // look for Outreach_Tracker*.xlsx in OneDrive, Documents and Downloads
-  const home = app.getPath('home'), roots = [], found = [], want = /^Outreach_Tracker.*\.xlsx$/i;
-  const add = r => { if (r && fs.existsSync(r) && !roots.includes(r)) roots.push(r); };
-  add(process.env.OneDrive); add(process.env.OneDriveConsumer); add(process.env.OneDriveCommercial);
-  for (const base of [path.join(home, 'Library', 'CloudStorage'), home]) {
-    try { for (const n of fs.readdirSync(base)) if (/^OneDrive/i.test(n)) add(path.join(base, n)); } catch (e) {}
-  }
+function nFind() { // look for tracker workbooks (e.g. Job_Tracker.xlsx, Outreach_Tracker.xlsx) in OneDrive, Desktop, Documents, Downloads
+  const home = app.getPath('home'), roots = [], found = [], want = /(tracker|outreach|network).*\.xlsx$/i, seen = new Set();
+  const add = (r, where, depth) => { try { if (r && fs.existsSync(r) && !roots.some(x => x[0] === r)) roots.push([r, where, depth]); } catch (e) {} };
+  for (const v of [process.env.OneDrive, process.env.OneDriveConsumer, process.env.OneDriveCommercial]) add(v, 'OneDrive', 3);
+  for (const b of [path.join(home, 'Library', 'CloudStorage'), home]) { try { for (const n of fs.readdirSync(b)) if (/^OneDrive/i.test(n)) add(path.join(b, n), 'OneDrive', 3); } catch (e) {} }
+  for (const [n, w] of [['desktop', 'Desktop'], ['documents', 'Documents'], ['downloads', 'Downloads']]) { try { add(app.getPath(n), w, 3); } catch (e) {} }
   const walk = (d, depth, where) => {
+    let real; try { real = fs.realpathSync(d); } catch (e) { return; }
+    if (seen.has(real)) return; seen.add(real);
     let es; try { es = fs.readdirSync(d, { withFileTypes: true }); } catch (e) { return; }
     for (const e of es) {
-      if (e.name.startsWith('.') || e.name.startsWith('~$')) continue;
+      if (e.name.startsWith('.') || e.name.startsWith('~$') || e.name === 'node_modules' || e.name === 'Library') continue;
       const p = path.join(d, e.name);
-      if (e.isFile() && want.test(e.name)) found.push({ path: p, where });
-      else if (e.isDirectory() && depth < 2 && !/ versions$/i.test(e.name)) walk(p, depth + 1, where);
+      let file = e.isFile(), dirn = e.isDirectory();
+      if (e.isSymbolicLink()) { try { const st = fs.statSync(p); file = st.isFile(); dirn = st.isDirectory(); } catch (er) { continue; } }
+      if (file && want.test(e.name)) found.push({ path: p, where: /onedrive/i.test(p) ? 'OneDrive' : where });
+      else if (dirn && depth > 0 && !/ versions$/i.test(e.name)) walk(p, depth - 1, where);
     }
   };
-  for (const r of roots) walk(r, 0, 'OneDrive');
-  for (const [n, w] of [['documents', 'Documents'], ['downloads', 'Downloads']]) { try { walk(app.getPath(n), 1, w); } catch (e) {} }
-  return found.filter((f, i) => found.findIndex(g => g.path === f.path) === i);
+  for (const [r, w, depth] of roots) walk(r, depth, w);
+  const uniq = found.filter((f, i) => found.findIndex(g => g.path === f.path) === i);
+  return uniq.sort((a, b) => (/outreach|job_?tracker/i.test(path.basename(b.path)) - /outreach|job_?tracker/i.test(path.basename(a.path))) || a.path.localeCompare(b.path));
 }
 
 ipcMain.handle('nx-path', () => { const p = nPath(); return nOk(p) ? p : null; });

@@ -36,11 +36,11 @@ Your columns keep their names; the old default colors are refreshed to the new p
 
 ## Nudge (follow-ups and job nudges)
 The **Nudge** page is your daily to-do list for the whole search. The red badge in the sidebar counts what's late or due today.
-- **Today** mixes people and jobs in one list: people to nudge or check in with, saved jobs to apply to, applications to follow up on, and interviews to prep for. Filter with *Everything / People / Jobs*.
-  - Saved jobs come up a few days after you save them (Settings → *Apply nudge*, default 3), sooner if the deadline is close. **Applied ✓** moves the job to Applied.
-  - Applied jobs come up every *Follow-up reminder* days. **Followed up** resets the clock. **Later** snoozes for 3 days.
+- **Today** mixes people and jobs in one list: people to nudge or check in with, and saved jobs you haven't applied to yet. Filter with *Everything / People / Jobs*.
+  - Saved jobs come up a few days after you save them (Settings → *Apply nudge*, default 3), sooner if the deadline is close. **Applied ✓** moves the job to Applied. **Later** snoozes it for 3 days.
+  - **🧹 Clean up old jobs** lists saved jobs you never applied to that are older than 30 days (change the number in the dialog), so you can delete them in one go. Ctrl/Cmd+Z brings them back.
 - **People**, **What's working** (charts, plus **Present** and *Save as PDF*) and **History** work on your Excel outreach tracker.
-- **Your Excel file stays the master copy.** On first open Arachne looks for `Outreach_Tracker*.xlsx` in OneDrive, Documents and Downloads, or you pick it. It writes only the cells you log, keeps formulas everywhere else, and saves a copy of the workbook into `<name> versions/` next to it (at most every 10 minutes, newest 150 kept). Edits you make in Excel show up within a few seconds.
+- **Your Excel file stays the master copy.** On first open Arachne looks for tracker workbooks (any `.xlsx` with "tracker" or "outreach" in its name) in OneDrive, Desktop, Documents and Downloads, or you pick one. It reads the people from a `Contacts` tab, else a tab named like `Outreach…`, else any tab with a `Name` column. Simple trackers work too: `Date` counts as date sent, `Response` as replied, `Referral` (Yes or a number) as referrals, and text dates like "5th July 2026" are understood. Columns Nudge needs but your sheet lacks (e.g. `Nudge 1 sent?`, `Nudge 1 date`) are added at the end of the sheet the first time you log one. It writes only the cells you log, keeps formulas everywhere else, and saves a copy of the workbook into `<name> versions/` next to it (at most every 10 minutes, newest 150 kept). Edits you make in Excel show up within a few seconds.
 - While Excel has the file open, Nudge is read-only (click the status chip to edit anyway).
 - **Ctrl/Cmd+Z** on the Nudge page undoes Nudge changes first, including changes to the Excel file. History → *Saved versions* rolls the whole file back.
 - Jobs and people are matched by company ("Apple" matches "Apple Inc."). A job's Overview shows who you've messaged there, and Nudge cards show how many jobs you're tracking at that company.
@@ -74,7 +74,7 @@ the app restores the newest good backup by itself.
 Replace `index.html` (or other files), run `npm run dist`, reinstall. Your data folder is untouched.
 
 ## Version notes
-- v2.2: Nudge page: daily list of people to follow up with and jobs to apply to or follow up on, reading and writing your Excel outreach tracker; outreach shown on each job; charts and presenting.
+- v2.2: Nudge page: daily list of people to follow up with and saved jobs to apply to, clean-up of old unapplied jobs, reading and writing your Excel outreach tracker; outreach shown on each job; charts and presenting.
 - v2.1: resume files stored inside the app (drag and drop), default resume, new versions, attach to many jobs, resume picker in Add job.
 - v2.0: renamed to Arachne; new red/blue/white web theme, sidebar icons, flatter cards, "Your web" chart,
   new default stages (Saved, Applied, Screening, Interviewing, Offer, Closed) for fresh installs, automatic move of

@@ -124,10 +124,28 @@ const NudgeCore = (env) => {
     return c ? cellValue(c, book.sst) : null;
   }
 
-  async function setValue(book, sheet, ref, value) {
+  // Index of a cell style showing a date (built-in format 15, d-mmm-yy), added to styles.xml once.
+  async function dateStyle(book) {
+    if (book.dateXf !== undefined) return book.dateXf;
+    const f = book.zip.file('xl/styles.xml'); if (!f) return (book.dateXf = null);
+    const st = parse(await f.async('string'));
+    const xfs = st.getElementsByTagName('cellXfs')[0]; if (!xfs) return (book.dateXf = null);
+    const list = kids(xfs, 'xf');
+    let i = list.findIndex((x) => ['14', '15', '16', '22'].includes(x.getAttribute('numFmtId')));
+    if (i < 0) {
+      const x = st.createElementNS(NS, 'xf');
+      for (const [k, v] of [['numFmtId', '15'], ['fontId', '0'], ['fillId', '0'], ['borderId', '0'], ['xfId', '0'], ['applyNumberFormat', '1']]) x.setAttribute(k, v);
+      xfs.appendChild(x); i = list.length; xfs.setAttribute('count', String(i + 1));
+      book.zip.file('xl/styles.xml', ser(st));
+    }
+    return (book.dateXf = i);
+  }
+
+  async function setValue(book, sheet, ref, value, opts) {
     const d = await doc(book, sheet);
     const row = findRow(d.getElementsByTagName('sheetData')[0], splitRef(ref)[1], true);
     const c = findCell(row, ref, true);
+    if (opts && opts.date && typeof value === 'number') { const s0 = c.getAttribute('s'); const xf = await dateStyle(book); if (xf !== null && (!s0 || s0 === '0')) c.setAttribute('s', String(xf)); }
     while (c.firstChild) c.removeChild(c.firstChild);
     c.removeAttribute('t');
     if (value !== null && value !== undefined && value !== '') {
@@ -220,12 +238,31 @@ const Tracker = (() => {
   const INPUTS = ['Name', 'Company', 'Role', 'Location', 'LinkedIn URL', 'Relation', 'Intro via', 'Batch', 'Date sent', 'Connected?', 'Connected date',
     'Nudge 1 sent?', 'Nudge 1 date', 'Nudge 2 sent?', 'Nudge 2 date', 'Nudge 3 sent?', 'Nudge 3 date', 'Referrals', 'First referral date',
     'Call / chat held?', 'Call date', 'Last check-in', 'Pause follow-ups?', 'Notes', 'Connection message'];
+  const ALIASES = { 'Date sent': ['Date', 'Date Sent', 'Sent'], 'Connected?': ['Response', 'Responded', 'Replied', 'Connected'], 'Referrals': ['Referral', 'Referred'], 'Notes': ['Note'] };
+  const yes = (v) => /^(y|yes|true|x|✓|✔|replied|responded|connected|accepted)$/i.test(String(v ?? '').trim()) || v === true;
+  const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+  const ser = (y, m, d) => Math.round((Date.UTC(y, m, d) - EPOCH) / 864e5);
+  // Dates typed as text: "5th July 2026", "July 5, 2026", "5 Jul 26", "7/5/2026", "2026-07-05".
+  function parseDate(v) {
+    if (typeof v !== 'string' || !v.trim()) return null;
+    const t = v.trim().toLowerCase().replace(/(\d)(st|nd|rd|th)\b/g, '$1').replace(/[,.]/g, ' ').replace(/\s+/g, ' ');
+    const yr = (y) => (y < 100 ? 2000 + y : y);
+    let m = /^(\d{4})-(\d{1,2})-(\d{1,2})/.exec(t); if (m) return ser(+m[1], m[2] - 1, +m[3]);
+    m = /^(\d{1,2})\/(\d{1,2})\/(\d{2,4})$/.exec(t); if (m) return ser(yr(+m[3]), m[1] - 1, +m[2]);
+    m = /^(\d{1,2}) ([a-z]+) (\d{2,4})$/.exec(t); if (m && MONTHS.indexOf(m[2].slice(0, 3)) >= 0) return ser(yr(+m[3]), MONTHS.indexOf(m[2].slice(0, 3)), +m[1]);
+    m = /^([a-z]+) (\d{1,2}) (\d{2,4})$/.exec(t); if (m && MONTHS.indexOf(m[1].slice(0, 3)) >= 0) return ser(yr(+m[3]), MONTHS.indexOf(m[1].slice(0, 3)), +m[2]);
+    return null;
+  }
   const DATES = new Set(['Date sent', 'Connected date', 'Nudge 1 date', 'Nudge 2 date', 'Nudge 3 date', 'First referral date', 'Call date', 'Last check-in']);
 
   function people(grid, S, T, today = todaySerial()) {
     const head = grid.get(1) || new Map();
     const col = {};
     for (const [c, v] of head) if (typeof v === 'string') col[v.trim()] = c;
+    // Simpler trackers use other names for the same things (e.g. Job_Tracker.xlsx's "Outreach tracker" sheet).
+    const alias = {};
+    for (const [h, alts] of Object.entries(ALIASES)) if (!col[h]) { const a = alts.find((x) => col[x]); if (a) { col[h] = col[a]; alias[h] = a; } }
+    let maxCol = 0; for (const c of head.keys()) { let n = 0; for (const ch of c) n = n * 26 + (ch.charCodeAt(0) - 64); maxCol = Math.max(maxCol, n); }
     if (!col.Name) throw new Error('The Contacts tab needs a "Name" column in row 1.');
     const out = []; let lastRow = 1; let firstEmpty = null;
     const maxRow = Math.max(...grid.keys());
@@ -236,16 +273,16 @@ const Tracker = (() => {
       if (name === null || String(name).trim() === '') { if (firstEmpty === null) firstEmpty = r; continue; }
       lastRow = r;
       const p = { row: r };
-      for (const h of INPUTS) { let v = get(h); if (DATES.has(h) && typeof v !== 'number') v = null; p[h] = v; }
+      for (const h of INPUTS) { let v = get(h); if (DATES.has(h) && typeof v !== 'number') v = parseDate(v); p[h] = v; }
       out.push(derive(p, S, T, today));
     }
-    return { col, list: out, firstEmpty: firstEmpty ?? lastRow + 1 };
+    return { col, alias, maxCol, list: out, firstEmpty: firstEmpty ?? lastRow + 1 };
   }
 
   function derive(p, S, T, today) {
-    const Y = (h) => String(p[h] ?? '').trim().toUpperCase() === 'Y';
+    const Y = (h) => yes(p[h]);
     const n = (h) => (typeof p[h] === 'number' ? p[h] : 0);
-    const refs = typeof p.Referrals === 'number' ? p.Referrals : (+p.Referrals || 0);
+    const refs = typeof p.Referrals === 'number' ? p.Referrals : yes(p.Referrals) ? 1 : (parseInt(p.Referrals, 10) || 0);
     const fs = (Y('Nudge 1 sent?') ? 1 : 0) + (Y('Nudge 2 sent?') ? 1 : 0) + (Y('Nudge 3 sent?') ? 1 : 0);
     const sent = n('Date sent'), cd = n('Connected date');
     const dtc = sent && cd ? Math.max(0, cd - sent) : null;
@@ -278,7 +315,7 @@ const Tracker = (() => {
     return Object.assign(p, { green: Y('Connected?'), refs, fs, dtc, nbg, last, stage, next, action, status, tier, score, overdue: next !== null && next < today ? today - next : 0 });
   }
 
-  return { todaySerial, toDate, settings, tiers, people, derive, INPUTS, DATES };
+  return { todaySerial, toDate, settings, tiers, people, derive, INPUTS, DATES, yes, parseDate, colName: (n) => { let s = ''; while (n > 0) { const m = (n - 1) % 26; s = String.fromCharCode(65 + m) + s; n = Math.floor((n - 1) / 26); } return s; } };
 })();
 
 if (typeof module !== 'undefined') module.exports = { NudgeCore, Tracker };

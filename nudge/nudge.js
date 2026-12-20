@@ -49,17 +49,27 @@
       const book = await X.open(r.bytes);
       const sg = await X.grid(book, 'Settings').catch(() => null);
       const S2 = T_.settings(sg);
-      const T = T_.tiers(await X.grid(book, 'Company tiers').catch(() => null));
-      const data = T_.people(await X.grid(book, 'Contacts'), S2, T);
+      const hasTiers = !!book.sheets['Company tiers'];
+      const T = T_.tiers(hasTiers ? await X.grid(book, 'Company tiers').catch(() => null) : null);
+      const sheet = await findSheet(book);
+      const data = T_.people(await X.grid(book, sheet), S2, T);
       const lists = { rel: [], batch: [] };
       if (sg) for (const [row, m] of sg) if (row >= 4) { if (typeof m.get('D') === 'string') lists.rel.push(m.get('D')); if (typeof m.get('E') === 'string') lists.batch.push(m.get('E')); }
-      Object.assign(N, { mode: 'ready', path: r.path, mtime: r.mtime, locked: r.locked, S: S2, T, data, lists, lastSync: Date.now(), err: '' });
+      Object.assign(N, { mode: 'ready', sheet, hasTiers, newCols: {}, path: r.path, mtime: r.mtime, locked: r.locked, S: S2, T, data, lists, lastSync: Date.now(), err: '' });
       if (!N.locked) N.ignoreLock = false;
       refresh();
       if (announce && view === 'nudge') toast('Picked up the latest from the file.');
     } catch (e) {
       N.mode = 'error'; N.err = e.message || String(e); refresh();
     }
+  }
+  // The people sheet: "Contacts", else a tab named like "Outreach…", else any tab with a Name column in row 1.
+  async function findSheet(book) {
+    const names = Object.keys(book.sheets);
+    const hasName = async n => { try { const g = await X.grid(book, n); const h = g.get(1); return !!h && [...h.values()].some(v => typeof v === 'string' && v.trim() === 'Name'); } catch (e) { return false; } };
+    const order = [...names.filter(n => n === 'Contacts'), ...names.filter(n => /outreach|contacts|network/i.test(n) && n !== 'Contacts'), ...names];
+    for (const n of order) if (await hasName(n)) return n;
+    throw new Error(`None of its tabs (${names.join(', ')}) has a "Name" column in row 1, so there's no list of people to read.`);
   }
   function poll() {
     clearInterval(N.pollT);
@@ -87,7 +97,7 @@
       const before = [];
       for (const e of edits) before.push({ sheet: e.sheet, ref: e.ref, raw: await X.rawCell(book, e.sheet, e.ref) });
       await snapshot(false);
-      for (const e of edits) await X.setValue(book, e.sheet, e.ref, e.value);
+      for (const e of edits) await X.setValue(book, e.sheet, e.ref, e.value, { date: !!e.date });
       await writeOut(book);
       N.undo.push({ label, before, after: edits, at: Date.now() }); if (N.undo.length > 300) N.undo.shift();
       if (!fromRedo) N.redo = [];
@@ -117,23 +127,33 @@
   }
 
   // ---------- edits ----------
-  const ref = (h, row) => { const c = N.data.col[h]; if (!c) throw new Error(`The Contacts tab has no "${h}" column.`); return { sheet: 'Contacts', ref: c + row }; };
-  const E = (p, h, v) => ({ ...ref(h, p.row), value: v });
+  // A column the sheet doesn't have yet (e.g. "Nudge 1 sent?") is added after the last one, header included.
+  function colFor(h) {
+    let c = N.data.col[h] || N.newCols[h];
+    if (!c) { N.data.maxCol++; c = X.colName(N.data.maxCol); N.newCols[h] = c; }
+    return c;
+  }
+  const E = (p, h, v) => {
+    const c = colFor(h), out = [];
+    if (N.newCols[h] && !N.data.col[h]) out.push({ sheet: N.sheet, ref: c + '1', value: h });
+    if (v === 'Y' && N.data.alias[h]) v = 'Yes'; // e.g. the "Response" column holds Yes, not Y
+    out.push({ sheet: N.sheet, ref: c + p.row, value: v, date: T_.DATES.has(h) });
+    return out;
+  };
   const byRow = r => N.data && N.data.list.find(p => p.row === +r);
   function act(row, kind) {
     const p = byRow(row); if (!p) return;
     const f = first(p);
-    if (kind === 'nudge') { const k = p.fs + 1; if (k > 3) return; commit(`Logged nudge #${k} to ${f}.`, [E(p, `Nudge ${k} sent?`, 'Y'), E(p, `Nudge ${k} date`, tday())]); }
-    else if (kind === 'green') { const ed = [E(p, 'Connected?', 'Y')]; if (!p['Connected date']) ed.push(E(p, 'Connected date', tday())); commit(`${f} turned green.`, ed); }
-    else if (kind === 'ref') {
-      const ed = [E(p, 'Referrals', p.refs + 1)]; if (!p['First referral date']) ed.push(E(p, 'First referral date', tday()));
-      if (!p.green) { ed.push(E(p, 'Connected?', 'Y')); if (!p['Connected date']) ed.push(E(p, 'Connected date', tday())); }
-      commit(`${f} is at ${p.refs + 1} referral${p.refs ? 's' : ''}.`, ed);
-    }
-    else if (kind === 'checkin') commit(`Checked in with ${f}.`, [E(p, 'Last check-in', tday())]);
-    else if (kind === 'pause') commit(`Leaving ${f} alone.`, [E(p, 'Pause follow-ups?', 'Y')]);
-    else if (kind === 'unpause') commit(`${f} is back on the list.`, [E(p, 'Pause follow-ups?', null)]);
+    const go = (label, ...eds) => { try { commit(label, uniq(eds.flat())); } catch (e) { toast(e.message); } };
+    if (kind === 'nudge') { const k = p.fs + 1; if (k > 3) return; go(`Logged nudge #${k} to ${f}.`, E(p, `Nudge ${k} sent?`, 'Y'), E(p, `Nudge ${k} date`, tday())); }
+    else if (kind === 'green') go(`${f} turned green.`, E(p, 'Connected?', 'Y'), p['Connected date'] ? [] : E(p, 'Connected date', tday()));
+    else if (kind === 'ref') go(`${f} is at ${p.refs + 1} referral${p.refs ? 's' : ''}.`, E(p, 'Referrals', p.refs + 1), p['First referral date'] ? [] : E(p, 'First referral date', tday()),
+      p.green ? [] : E(p, 'Connected?', 'Y'), p.green || p['Connected date'] ? [] : E(p, 'Connected date', tday()));
+    else if (kind === 'checkin') go(`Checked in with ${f}.`, E(p, 'Last check-in', tday()));
+    else if (kind === 'pause') go(`Leaving ${f} alone.`, E(p, 'Pause follow-ups?', 'Y'));
+    else if (kind === 'unpause') go(`${f} is back on the list.`, E(p, 'Pause follow-ups?', null));
   }
+  const uniq = eds => eds.filter((e, i) => eds.findIndex(x => x.sheet === e.sheet && x.ref === e.ref) === i);
   function tierEdits(company, tier) {
     const lc = company.trim().toLowerCase(); let r = N.T.rows.get(lc); const ed = [];
     if (!r) { r = N.T.last + 1; ed.push({ sheet: 'Company tiers', ref: 'A' + r, value: company.trim() }); }
@@ -156,7 +176,7 @@
       const { late, today } = due(); if (!late && !today) return;
       const pp = N.data ? N.data.list.filter(p => p.status === 'Late' || p.status === 'Today').length : 0, jj = late + today - pp;
       const top = N.data && N.data.list.filter(p => p.status === 'Late' || p.status === 'Today').sort((a, b) => b.overdue - a.overdue)[0];
-      const n = new Notification('Arachne · Nudge', { body: [pp ? `${pp} ${pp === 1 ? 'person' : 'people'} to nudge` : '', jj ? `${jj} job${jj === 1 ? '' : 's'} to apply to or follow up on` : ''].filter(Boolean).join(' and ') + ` today${late ? `, ${late} late` : ''}.${top ? ` Start with ${top.Name}${top.Company ? ` at ${top.Company}` : ''}.` : ''}` });
+      const n = new Notification('Arachne · Nudge', { body: [pp ? `${pp} ${pp === 1 ? 'person' : 'people'} to nudge` : '', jj ? `${jj} job${jj === 1 ? '' : 's'} to apply to` : ''].filter(Boolean).join(' and ') + ` today${late ? `, ${late} late` : ''}.${top ? ` Start with ${top.Name}${top.Company ? ` at ${top.Company}` : ''}.` : ''}` });
       n.onclick = () => { window.focus(); show('today'); };
       store.set('arachne.nudge.notified', key);
     };
@@ -192,12 +212,12 @@
     return setupHTML();
   }
   function setupHTML() {
-    if (!N.found) { if (!N.finding) { N.finding = true; api().find().then(f => { N.found = f; N.finding = false; refresh(); }).catch(() => { N.found = []; N.finding = false; refresh(); }); } return `<p class="m">Looking for your Outreach_Tracker.xlsx…</p>`; }
+    if (!N.found) { if (!N.finding) { N.finding = true; api().find().then(f => { N.found = f; N.finding = false; refresh(); }).catch(() => { N.found = []; N.finding = false; refresh(); }); } return `<p class="m">Looking for your tracker workbook…</p>`; }
     const f = N.found;
     return `<div class="box"><b>Connect your outreach tracker</b>
       <p class="m">Nudge reads and writes your Excel tracker directly. Excel stays the master copy: Arachne changes only the cells you log here, and saves a copy of the file into a versions folder next to it before editing.</p>
       ${f.length ? f.map((x, i) => `<div class="nx-card"><div style="flex:1;min-width:0"><b>${esc(base(x.path))}</b><div class="m">${esc(x.where)} · ${esc(x.path)}</div></div><button class="p" onclick="NX.use(${i})">Use this one</button></div>`).join('')
-        : `<p class="m">No Outreach_Tracker.xlsx found in OneDrive, Documents or Downloads.</p>`}
+        : `<p class="m">No tracker workbook found in OneDrive, Desktop, Documents or Downloads. Use Choose a file… to pick it.</p>`}
       <div class="ra"><button ${f.length ? '' : 'class="p"'} onclick="NX.choose()">Choose a file…</button><button onclick="NX.rescan()">Look again</button></div></div>`;
   }
 
@@ -227,7 +247,7 @@
   const appliedCol = () => S.cols.find(c => /^applied$/i.test(c.name)) || S.cols[1] || S.cols[0];
   const savedCol = c => c && (c.id === S.cols[0].id || /saved|wish/i.test(c.name)) && !/^applied$/i.test(c.name);
   function jobItems() {
-    const t = tday(), out = [], ad = +S.set.applyDays || 3, fd = +S.set.days || 7;
+    const t = tday(), out = [], ad = +S.set.applyDays || 3;
     for (const j of S.jobs) {
       const col = colOf(j), dl = isoSer(j.deadline), snooze = isoSer(j.snooze);
       if (savedCol(col) && !j.applied) { // saved but not applied yet: apply within N days of saving, before the deadline
@@ -236,14 +256,6 @@
         if (snooze !== null) next = Math.max(next, snooze);
         const why = dl !== null && dl < t ? `deadline passed ${fmt(dl)}` : dl !== null ? `apply by ${fmt(dl)}` : `saved ${fmt(tsSer(j.added))}`;
         out.push({ kind: 'apply', j, next, why, star: j.star, dl });
-      } else if (/^applied$/i.test(col.name)) { // applied and quiet: follow up every N days (Settings)
-        const last = Math.max(tsSer(j.movedAt) ?? 0, isoSer(j.applied) ?? 0, isoSer(j.fu) ?? 0);
-        let next = (last || t) + fd; if (snooze !== null) next = Math.max(next, snooze);
-        out.push({ kind: 'follow', j, next, why: j.fu ? `last followed up ${fmt(isoSer(j.fu))}` : `applied ${fmt(last)}` });
-      }
-      for (const iv of j.interviews || []) { // interviews in the next week: prep
-        const d = isoSer(iv.when); if (d === null || d < t || d - t > 7) continue;
-        out.push({ kind: 'prep', j, next: d, iv, why: `${iv.type || 'Interview'} ${d === t ? 'today' : fmt(d)}${/T(\d\d:\d\d)/.test(iv.when) ? ' at ' + iv.when.slice(11, 16) : ''}` });
       }
     }
     for (const x of out) { x.status = stOf(x.next, t); x.overdue = x.next < t ? t - x.next : 0; x.score = x.star ? 50 : 0; }
@@ -254,10 +266,8 @@
     const ppl = j.company ? peopleAt(j.company) : [], refs = ppl.reduce((s, p) => s + p.refs, 0);
     const pc = ppl.length ? `<a href="#" class="tag" onclick="NX.company(${esc(JSON.stringify(String(j.company)))});return false" title="Your outreach at ${esc(j.company)}">🤝 ${ppl.length} contact${ppl.length > 1 ? 's' : ''}${refs ? ` · ${refs} referral${refs > 1 ? 's' : ''}` : ''}</a>` : '';
     const post = isUrl(j.url) ? `<a class="nx-lnk" href="${esc(j.url)}" target="_blank" rel="noopener">Posting ↗</a>` : '';
-    const what = { apply: 'Apply', follow: 'Follow up on your application', prep: 'Prep for interview' }[x.kind];
-    const main = x.kind === 'apply' ? `<button class="p" onclick="NX.job('${j.id}','applied')">Applied ✓</button>${post}<button onclick="NX.job('${j.id}','snooze')" title="Ask again in 3 days">Later</button>`
-      : x.kind === 'follow' ? `<button class="p" onclick="NX.job('${j.id}','fu')">Followed up</button><button onclick="NX.job('${j.id}','snooze')" title="Ask again in 3 days">Later</button>`
-      : '';
+    const what = 'Apply';
+    const main = `<button class="p" onclick="NX.job('${j.id}','applied')">Applied ✓</button>${post}<button onclick="NX.job('${j.id}','snooze')" title="Ask again in 3 days">Later</button>`;
     return `<div class="nx-card nx-job nx-${esc(x.status.replace(' ', ''))}"><div style="flex:1;min-width:0">
       <div><span class="nx-kind">💼 Job</span> <b>${esc(j.title || 'Untitled')}</b> <span class="nx-chip nx-${esc(x.status.replace(' ', ''))}">${esc(when)}</span>${j.star ? ' ★' : ''}</div>
       <div class="m">${esc([j.company, j.location].filter(Boolean).join(' · '))} · ${esc(colName(j.col))}</div>
@@ -268,9 +278,28 @@
     const j = S.jobs.find(x => x.id === id); if (!j) return;
     const nm = j.title || 'job';
     if (kind === 'applied') { const c = appliedCol(); moveJob(j, c.id); if (!j.applied) j.applied = today(); N.undo.push({ job: 1, label: `Applied to ${nm}.`, at: Date.now() }); render(); toast(`Applied to ${nm}. Moved to ${c.name}.`, 1); }
-    else if (kind === 'fu') { j.fu = today(); log(j, 'Followed up'); N.undo.push({ job: 1, label: `Followed up on ${nm}.`, at: Date.now() }); render(); toast(`Followed up on ${nm}. Next reminder in ${S.set.days} days.`, 1); }
     else if (kind === 'snooze') { j.snooze = serIso(tday() + 3); N.undo.push({ job: 1, label: `Snoozed ${nm}.`, at: Date.now() }); render(); toast(`${nm} comes back in 3 days.`, 1); }
     N.redo = [];
+  }
+
+  // ---------- Clean up: delete saved jobs you never applied to ----------
+  const ageDays = j => tday() - (tsSer(j.added) ?? tday());
+  function cleanup(days) {
+    days = Math.max(0, Math.round(+days || 0)); N.cleanDays = days;
+    const list = S.jobs.filter(j => savedCol(colOf(j)) && !j.applied && ageDays(j) > days).sort((a, b) => ageDays(b) - ageDays(a));
+    $('#modal').innerHTML = `<div class="ov" onclick="if(event.target==this)closeM()"><div class="md"><div class="mh"><h3 style="margin:0">Clean up jobs you never applied to</h3><button class="g" onclick="closeM()">✕</button></div>
+      <p class="m">Saved jobs with no application, saved more than <input type="number" min="0" style="width:70px" value="${days}" onchange="NX.cleanup(this.value)"> days ago.</p>
+      ${list.length ? `<p class="m"><button class="g" onclick="document.querySelectorAll('.nx-cj').forEach(c=>c.checked=true)">Select all</button> · <button class="g" onclick="document.querySelectorAll('.nx-cj').forEach(c=>c.checked=false)">None</button></p>
+      <div style="max-height:50vh;overflow:auto">${list.map(j => `<label class="atl"><input type="checkbox" class="nx-cj" value="${j.id}" checked><span><b>${esc(j.title || 'Untitled')}</b> <span class="m">${esc(j.company)} · saved ${ageDays(j)} days ago${j.deadline ? ' · deadline ' + esc(j.deadline) : ''}${j.star ? ' · ★' : ''}</span></span></label>`).join('')}</div>`
+        : `<p class="m">Nothing older than ${days} days. You're tidy.</p>`}
+      <div class="mf"><button onclick="closeM()">Cancel</button>${list.length ? `<button class="p" onclick="NX.cleanGo()">Delete selected</button>` : ''}</div></div></div>`;
+  }
+  function cleanGo() {
+    const ids = new Set([...document.querySelectorAll('.nx-cj:checked')].map(c => c.value));
+    if (!ids.size) { toast('Nothing selected.'); return; }
+    S.jobs = S.jobs.filter(j => !ids.has(j.id));
+    N.undo.push({ job: 1, label: `Deleted ${ids.size} unapplied job${ids.size > 1 ? 's' : ''}.`, at: Date.now() }); N.redo = [];
+    closeM(); render(); toast(`Deleted ${ids.size} job${ids.size > 1 ? 's' : ''} you never applied to.`, 1);
   }
 
   // ---------- Today: people and jobs in one list ----------
@@ -294,8 +323,8 @@
     const pj = Jx.filter(x => x.status === 'Late' || x.status === 'Today').length, pp = P.filter(x => x.status === 'Late' || x.status === 'Today').length;
     const seg = [['all', 'Everything'], ['people', `People${ready ? ' · ' + pp : ''}`], ['jobs', `Jobs · ${pj}`]].map(([k, l]) => `<button class="${k === show ? 'on' : ''}" onclick="NX.only('${k}')">${l}</button>`).join('');
     return `<main><div class="kpi">${[['Waiting on you', n, '#D62839'], ['Late', late, '#B81F2F'], ['Due today', td, '#1F4DB8'], ['This week', week, '#22A6C9']].map(x => `<div class="k" style="border-top:3px solid ${x[2]}"><div class="m">${x[0]}</div><div class="n">${x[1]}</div></div>`).join('')}</div>
-      <div class="nx-seg">${seg}<span style="flex:1"></span>${typeof Notification !== 'undefined' ? `<button class="g" onclick="NX.remind()">${remind ? '🔔 Daily reminder on' : '🔕 Remind me every morning'}</button>` : ''}</div>
-      <p class="m">${noDate && show !== 'jobs' ? `${noDate} of today's people have no dates on file. They show as due today until you log something. ` : ''}Saved jobs come up ${+S.set.applyDays || 3} days after you save them (sooner if the deadline is close), and applications every ${S.set.days} days until they move. Change both in Settings.</p>
+      <div class="nx-seg">${seg}<span style="flex:1"></span><button class="g" onclick="NX.cleanup(${N.cleanDays ?? 30})" title="Delete saved jobs you never applied to">🧹 Clean up old jobs</button>${typeof Notification !== 'undefined' ? `<button class="g" onclick="NX.remind()">${remind ? '🔔 Daily reminder on' : '🔕 Remind me every morning'}</button>` : ''}</div>
+      <p class="m">${noDate && show !== 'jobs' ? `${noDate} of today's people have no dates on file. They show as due today until you log something. ` : ''}Saved jobs you haven't applied to come up ${+S.set.applyDays || 3} days after you save them (sooner if the deadline is close). Change that in Settings.</p>
       ${html || `<div class="empty"><b>All caught up.</b><p class="m">People and jobs come back here when it's their turn.</p></div>`}
       ${ready || show === 'jobs' ? '' : trackerBox()}</main>`;
   }
@@ -309,8 +338,8 @@
   }
   function rows() {
     const l = filtered();
-    const tierSel = p => p.Company ? `<select onclick="event.stopPropagation()" onchange="NX.tier(${p.row},this.value)" aria-label="Tier">${['', 'Tier 1', 'Tier 2', 'Tier 3'].map(t => `<option value="${t}"${(p.tier === t || (!t && p.tier === 'Unrated')) ? ' selected' : ''}>${t || 'Unrated'}</option>`).join('')}</select>` : '';
-    return { n: l.length, html: l.map(p => { const nj = p.Company ? jobsAt(p.Company).length : 0; return `<tr class="nx-row" onclick="NX.edit(${p.row})"><td><b>${esc(p.Name)}</b><br><span class="m">${esc(p.Role)}</span></td><td>${esc(p.Company)}${nj ? `<br><a href="#" class="m" onclick="event.stopPropagation();NX.jobs(${p.row});return false">💼 ${nj} job${nj > 1 ? 's' : ''}</a>` : ''}</td><td>${tierSel(p)}</td><td><span class="nx-chip nx-${esc(p.stage.replace(' ', ''))}">${esc(p.stage)}</span></td><td>${p.next ? `<span class="nx-chip nx-${esc(p.status.replace(' ', ''))}">${esc(p.status === 'Late' ? p.overdue + 'd late' : p.status === 'Today' ? 'Today' : fmt(p.next))}</span>` : ''}</td><td class="nx-num">${p.fs}</td><td class="nx-num">${p.refs || ''}</td><td class="nx-num">${p.score}</td></tr>`; }).join('') };
+    const tierSel = p => p.Company && N.hasTiers ? `<select onclick="event.stopPropagation()" onchange="NX.tier(${p.row},this.value)" aria-label="Tier">${['', 'Tier 1', 'Tier 2', 'Tier 3'].map(t => `<option value="${t}"${(p.tier === t || (!t && p.tier === 'Unrated')) ? ' selected' : ''}>${t || 'Unrated'}</option>`).join('')}</select>` : '';
+    return { n: l.length, html: l.map(p => { const nj = p.Company ? jobsAt(p.Company).length : 0; return `<tr class="nx-row" onclick="NX.edit(${p.row})"><td><b>${esc(p.Name)}</b><br><span class="m">${esc(p.Role)}</span></td><td>${esc(p.Company)}${nj ? `<br><a href="#" class="m" onclick="event.stopPropagation();NX.jobs(${p.row});return false">💼 ${nj} job${nj > 1 ? 's' : ''}</a>` : ''}</td>${N.hasTiers ? `<td>${tierSel(p)}</td>` : ''}<td><span class="nx-chip nx-${esc(p.stage.replace(' ', ''))}">${esc(p.stage)}</span></td><td>${p.next ? `<span class="nx-chip nx-${esc(p.status.replace(' ', ''))}">${esc(p.status === 'Late' ? p.overdue + 'd late' : p.status === 'Today' ? 'Today' : fmt(p.next))}</span>` : ''}</td><td class="nx-num">${p.fs}</td><td class="nx-num">${p.refs || ''}</td><td class="nx-num">${p.score}</td></tr>`; }).join('') };
   }
   function people() {
     const r = rows();
@@ -318,7 +347,7 @@
       <select onchange="NX.pf('pstage',this.value)"><option value="">Every stage</option>${['Waiting', 'Green', 'Referrer', 'Gone quiet', 'Paused'].map(s => `<option ${s === N.pstage ? 'selected' : ''}>${s}</option>`).join('')}</select>
       <select onchange="NX.pf('psort',this.value)">${[['next', 'Next nudge'], ['score', 'Value score'], ['name', 'Name'], ['company', 'Company']].map(o => `<option value="${o[0]}" ${N.psort === o[0] ? 'selected' : ''}>Sort: ${o[1]}</option>`).join('')}</select>
       <span class="m" id="nx-count">${r.n} of ${N.data.list.length}</span></div>
-      <div class="scr box" style="padding:6px 12px"><table width="100%" class="nx-t"><thead><tr><th>Name</th><th>Company</th><th>Tier</th><th>Stage</th><th>Next nudge</th><th class="nx-num">Nudges</th><th class="nx-num">Referrals</th><th class="nx-num">Value</th></tr></thead><tbody id="nx-body">${r.html}</tbody></table></div></main>`;
+      <div class="scr box" style="padding:6px 12px"><table width="100%" class="nx-t"><thead><tr><th>Name</th><th>Company</th>${N.hasTiers ? '<th>Tier</th>' : ''}<th>Stage</th><th>Next nudge</th><th class="nx-num">Nudges</th><th class="nx-num">Referrals</th><th class="nx-num">Value</th></tr></thead><tbody id="nx-body">${r.html}</tbody></table></div></main>`;
   }
   function pq(v) { N.pq = v; const r = rows(); const b = el('nx-body'); if (b) b.innerHTML = r.html; const c = el('nx-count'); if (c) c.textContent = `${r.n} of ${N.data.list.length}`; }
 
@@ -333,21 +362,21 @@
     const v = h => (isNew ? (pre && pre[h] !== undefined ? pre[h] : h === 'Date sent' ? tday() : null) : p[h]);
     const text = (h, type = 'text') => `<div><label>${esc(h)}</label><input id="${fid(h)}" type="${type}" value="${esc(v(h) ?? '')}"></div>`;
     const date = h => `<div><label>${esc(h)}</label><input id="${fid(h)}" type="date" value="${serToISO(v(h))}"></div>`;
-    const flag = h => `<div><label>&nbsp;</label><label class="nx-yn"><input id="${fid(h)}" type="checkbox"${String(v(h) ?? '').toUpperCase() === 'Y' ? ' checked' : ''}> ${esc(h.replace('?', ''))}</label></div>`;
+    const flag = h => `<div><label>&nbsp;</label><label class="nx-yn"><input id="${fid(h)}" type="checkbox"${T_.yes(v(h)) ? ' checked' : ''}> ${esc(h.replace('?', ''))}</label></div>`;
     const opts = (h, list) => `<div><label>${esc(h)}</label><select id="${fid(h)}"><option value=""></option>${[...new Set([...list, v(h)].filter(Boolean))].map(o => `<option${o === v(h) ? ' selected' : ''}>${esc(o)}</option>`).join('')}</select></div>`;
     const tier = !isNew && p.Company ? p.tier : '';
     const nj = !isNew && p.Company ? jobsAt(p.Company) : [];
     $('#modal').innerHTML = `<div class="ov" onclick="if(event.target==this)closeM()"><div class="md wide"><div class="mh"><h3 style="margin:0">${isNew ? 'Someone new' : esc(p.Name)}</h3><button class="g" onclick="closeM()">✕</button></div>
-      <p class="m">${isNew ? 'Goes on the next empty row of Contacts. Date sent defaults to today.' : `Row ${r} in Contacts · ${esc(p.stage)} · value ${p.score}`}</p>
+      <p class="m">${isNew ? `Goes on the next empty row of "${esc(N.sheet)}". Date sent defaults to today.` : `Row ${r} in "${esc(N.sheet)}" · ${esc(p.stage)} · value ${p.score}`}</p>
       ${nj.length ? `<div class="sub"><b>Jobs you're tracking at ${esc(p.Company)}:</b> ${nj.map(j => `<a href="#" onclick="closeM();openJob('${j.id}');return false">${esc(j.title || 'Untitled')}</a> <span class="m">(${esc(colName(j.col))})</span>`).join(' · ')}</div>` : ''}
       <div class="f">
         ${text('Name')}${text('Company')}
-        <div><label>Company tier</label><select id="nf-tier"><option value="">Unrated</option>${['Tier 1', 'Tier 2', 'Tier 3'].map(t => `<option${t === tier ? ' selected' : ''}>${t}</option>`).join('')}</select></div>
+        <div${N.hasTiers ? '' : ' hidden'}><label>Company tier</label><select id="nf-tier"><option value="">Unrated</option>${['Tier 1', 'Tier 2', 'Tier 3'].map(t => `<option${t === tier ? ' selected' : ''}>${t}</option>`).join('')}</select></div>
         ${text('Role')}${text('Location')}${text('LinkedIn URL', 'url')}
         ${opts('Relation', N.lists.rel)}${text('Intro via')}${opts('Batch', N.lists.batch)}${date('Date sent')}
         ${flag('Connected?')}${date('Connected date')}
         ${flag('Nudge 1 sent?')}${date('Nudge 1 date')}${flag('Nudge 2 sent?')}${date('Nudge 2 date')}${flag('Nudge 3 sent?')}${date('Nudge 3 date')}
-        <div><label>Referrals</label><input id="nf-Referrals" type="number" min="0" step="1" value="${esc(v('Referrals') ?? '')}"></div>${date('First referral date')}
+        <div><label>Referrals</label><input id="nf-Referrals" type="number" min="0" step="1" value="${isNew ? esc(v('Referrals') ?? '') : p.refs || ''}"></div>${date('First referral date')}
         ${flag('Call / chat held?')}${date('Call date')}${date('Last check-in')}${flag('Pause follow-ups?')}
       </div>
       <label class="lb" style="margin-top:12px">Notes</label><textarea id="nf-Notes">${esc(v('Notes') ?? '')}</textarea>
@@ -361,18 +390,18 @@
     const name = val('Name').value.trim(); if (!name) { toast('A name, at least.'); return; }
     const edits = [], tgt = isNew ? { row: N.data.firstEmpty } : p;
     const cur0 = h => (isNew ? null : p[h]);
-    const put = (h, nv) => { if (!same(cur0(h), nv)) edits.push(E(tgt, h, nv)); };
+    const put = (h, nv) => { if (!same(cur0(h), nv)) edits.push(...E(tgt, h, nv)); };
     try {
       for (const h of ['Name', 'Company', 'Role', 'Location', 'LinkedIn URL', 'Relation', 'Intro via', 'Batch', 'Notes', 'Connection message']) { const x = val(h).value.trim(); put(h, x === '' ? null : x); }
       for (const h of T_.DATES) put(h, isoToSer(val(h).value));
-      for (const [h, d] of Object.entries(FLAGS)) { const on = val(h).checked; put(h, on ? 'Y' : null); if (on && d && !val(d).value && !cur0(d)) put(d, tday()); }
-      const rv = val('Referrals').value, rn = rv === '' ? null : Math.max(0, Math.round(+rv)); put('Referrals', rn);
+      for (const [h, d] of Object.entries(FLAGS)) { const on = val(h).checked; if (on !== T_.yes(cur0(h))) put(h, on ? 'Y' : null); if (on && d && !val(d).value && !cur0(d)) put(d, tday()); }
+      const rv = val('Referrals').value, rn = rv === '' ? null : Math.max(0, Math.round(+rv)); if (rn !== (isNew ? null : p.refs || null)) put('Referrals', rn);
       if (rn > 0 && !val('First referral date').value && !cur0('First referral date')) put('First referral date', tday());
     } catch (e) { toast(e.message); return; }
     const co = val('Company').value.trim(), nt = el('nf-tier').value, oldTier = co ? N.T.map.get(co.toLowerCase()) || '' : '';
-    if (co && nt !== oldTier) edits.push(...tierEdits(co, nt));
+    if (N.hasTiers && co && nt !== oldTier) edits.push(...tierEdits(co, nt));
     closeM();
-    if (edits.length) commit(isNew ? `Added ${name}.` : `Saved ${name.split(' ')[0]}.`, edits);
+    if (edits.length) commit(isNew ? `Added ${name}.` : `Saved ${name.split(' ')[0]}.`, uniq(edits));
   }
 
   // ---------- What's working ----------
@@ -392,7 +421,7 @@
     const rel = s.group(p => p.Relation || null);
     if (rel.length) out.push({ title: 'Who talks back, by relation', sub: 'Share who turned green.', max: 1, rows: rateRows(rel) });
     const tier = s.group(p => p.tier || null);
-    if (tier.length) out.push({ title: 'Does company tier matter?', sub: tier.every(g => g.k === 'Unrated') ? 'Every company is unrated so far. Set tiers on the People tab.' : 'Share who turned green, by the tier you gave their company.', max: 1, rows: rateRows(tier) });
+    if (tier.length && N.hasTiers) out.push({ title: 'Does company tier matter?', sub: tier.every(g => g.k === 'Unrated') ? 'Every company is unrated so far. Set tiers on the People tab.' : 'Share who turned green, by the tier you gave their company.', max: 1, rows: rateRows(tier) });
     const co = s.group(p => p.Company || null);
     const coR = co.filter(g => g.r > 0).sort((a, b) => b.r - a.r).slice(0, 10);
     if (coR.length) out.push({ title: 'Where the referrals come from', sub: 'Referrals by company.', rows: coR.map(g => ({ label: g.k, value: g.r, text: String(g.r), small: `${g.n} messaged`, tip: `${g.k}: ${g.r} referrals from ${g.n} people` })) });
@@ -492,7 +521,7 @@
   window.rFollow = page;
   window.NX = {
     show, act, edit, saveEdit, undo, redo, present, endPresent, restore, pq,
-    job: jobAct, only: k => { N.show = k; render(); },
+    job: jobAct, cleanup, cleanGo, only: k => { N.show = k; render(); },
     peopleCount: () => (N.data ? N.data.list.length : 0),
     canUndo: () => N.undo.length > 0, canRedo: () => N.redo.length > 0,
     due: () => { const d = due(); return d.late + d.today; },

@@ -1,0 +1,284 @@
+// ---- Nudge core: read and patch an .xlsx without touching anything else in it ----
+// Works in the browser (DOMParser, XMLSerializer, JSZip globals) and in node tests (injected).
+const NudgeCore = (env) => {
+  const { JSZip, DOMParser, XMLSerializer } = env;
+  const NS = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main';
+  const XMLNS = 'http://www.w3.org/XML/1998/namespace';
+  const DECL = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n';
+  const kids = (el, tag) => { const out = []; for (let n = el.firstChild; n; n = n.nextSibling) if (n.nodeType === 1 && (!tag || n.localName === tag)) out.push(n); return out; };
+  const parse = (s) => new DOMParser().parseFromString(s, 'application/xml');
+  const ser = (d) => { let s = new XMLSerializer().serializeToString(d); s = s.replace(/^<\?xml[^>]*\?>\s*/, ''); return DECL + s; };
+  const colIdx = (letters) => { let n = 0; for (const ch of letters) n = n * 26 + (ch.charCodeAt(0) - 64); return n; };
+  const colName = (n) => { let s = ''; while (n > 0) { const m = (n - 1) % 26; s = String.fromCharCode(65 + m) + s; n = Math.floor((n - 1) / 26); } return s; };
+  const splitRef = (ref) => { const m = /^([A-Z]+)(\d+)$/.exec(ref); return [m[1], +m[2]]; };
+
+  async function open(bytes) {
+    const zip = await JSZip.loadAsync(bytes);
+    const wbx = parse(await zip.file('xl/workbook.xml').async('string'));
+    const rels = parse(await zip.file('xl/_rels/workbook.xml.rels').async('string'));
+    const relMap = {};
+    for (const r of Array.from(rels.getElementsByTagName('Relationship'))) relMap[r.getAttribute('Id')] = r.getAttribute('Target');
+    const sheets = {};
+    for (const s of Array.from(wbx.getElementsByTagName('sheet'))) {
+      let t = relMap[s.getAttribute('r:id')];
+      if (!t) continue;
+      t = t.startsWith('/') ? t.slice(1) : 'xl/' + t.replace(/^\.\//, '');
+      sheets[s.getAttribute('name')] = t;
+    }
+    let sst = [];
+    const sf = zip.file('xl/sharedStrings.xml');
+    if (sf) {
+      const d = parse(await sf.async('string'));
+      sst = Array.from(d.getElementsByTagName('si')).map((si) => Array.from(si.getElementsByTagName('t')).map((t) => t.textContent).join(''));
+    }
+    return { zip, sheets, sst, docs: {}, dirty: new Set() };
+  }
+
+  async function doc(book, name) {
+    if (book.docs[name]) return book.docs[name];
+    const p = book.sheets[name];
+    if (!p) throw new Error(`The workbook has no "${name}" tab.`);
+    const d = parse(await book.zip.file(p).async('string'));
+    book.docs[name] = d;
+    return d;
+  }
+
+  function cellValue(c, sst) {
+    const t = c.getAttribute('t');
+    if (t === 'inlineStr') return Array.from(c.getElementsByTagName('t')).map((x) => x.textContent).join('');
+    const v = kids(c, 'v')[0];
+    if (!v) return null;
+    const x = v.textContent;
+    if (t === 's') return sst[+x] ?? null;
+    if (t === 'str' || t === 'e') return x === '' ? null : x;
+    if (t === 'b') return x === '1';
+    return x === '' ? null : +x;
+  }
+
+  // Whole sheet as Map(row -> Map(colLetters -> value))
+  async function grid(book, name) {
+    const d = await doc(book, name);
+    const sd = d.getElementsByTagName('sheetData')[0];
+    const out = new Map();
+    for (const row of kids(sd, 'row')) {
+      const rn = +row.getAttribute('r');
+      const m = new Map();
+      for (const c of kids(row, 'c')) {
+        const v = cellValue(c, book.sst);
+        if (v !== null && v !== '') m.set(splitRef(c.getAttribute('r'))[0], v);
+      }
+      if (m.size) out.set(rn, m);
+    }
+    return out;
+  }
+
+  function findRow(sd, rn, create) {
+    for (const row of kids(sd, 'row')) {
+      const r = +row.getAttribute('r');
+      if (r === rn) return row;
+      if (r > rn) {
+        if (!create) return null;
+        const nr = sd.ownerDocument.createElementNS(NS, 'row');
+        nr.setAttribute('r', String(rn));
+        sd.insertBefore(nr, row);
+        return nr;
+      }
+    }
+    if (!create) return null;
+    const nr = sd.ownerDocument.createElementNS(NS, 'row');
+    nr.setAttribute('r', String(rn));
+    sd.appendChild(nr);
+    return nr;
+  }
+  function findCell(row, ref, create) {
+    const ci = colIdx(splitRef(ref)[0]);
+    for (const c of kids(row, 'c')) {
+      const r = c.getAttribute('r');
+      if (r === ref) return c;
+      if (colIdx(splitRef(r)[0]) > ci) {
+        if (!create) return null;
+        const nc = row.ownerDocument.createElementNS(NS, 'c');
+        nc.setAttribute('r', ref);
+        row.insertBefore(nc, c);
+        return nc;
+      }
+    }
+    if (!create) return null;
+    const nc = row.ownerDocument.createElementNS(NS, 'c');
+    nc.setAttribute('r', ref);
+    row.appendChild(nc);
+    return nc;
+  }
+
+  // Raw XML of a cell (null if absent) so undo can put back formulas exactly.
+  async function rawCell(book, sheet, ref) {
+    const d = await doc(book, sheet);
+    const row = findRow(d.getElementsByTagName('sheetData')[0], splitRef(ref)[1], false);
+    const c = row && findCell(row, ref, false);
+    return c ? new XMLSerializer().serializeToString(c) : null;
+  }
+  async function getValue(book, sheet, ref) {
+    const d = await doc(book, sheet);
+    const row = findRow(d.getElementsByTagName('sheetData')[0], splitRef(ref)[1], false);
+    const c = row && findCell(row, ref, false);
+    return c ? cellValue(c, book.sst) : null;
+  }
+
+  async function setValue(book, sheet, ref, value) {
+    const d = await doc(book, sheet);
+    const row = findRow(d.getElementsByTagName('sheetData')[0], splitRef(ref)[1], true);
+    const c = findCell(row, ref, true);
+    while (c.firstChild) c.removeChild(c.firstChild);
+    c.removeAttribute('t');
+    if (value !== null && value !== undefined && value !== '') {
+      if (typeof value === 'number') {
+        const v = d.createElementNS(NS, 'v'); v.textContent = String(value); c.appendChild(v);
+      } else {
+        c.setAttribute('t', 'inlineStr');
+        const is = d.createElementNS(NS, 'is'); const t = d.createElementNS(NS, 't');
+        t.setAttributeNS(XMLNS, 'xml:space', 'preserve'); t.textContent = String(value);
+        is.appendChild(t); c.appendChild(is);
+      }
+    }
+    book.dirty.add(sheet);
+  }
+
+  // Put a cell back exactly as captured by rawCell (formula, style and all).
+  async function setRaw(book, sheet, ref, xml) {
+    const d = await doc(book, sheet);
+    const row = findRow(d.getElementsByTagName('sheetData')[0], splitRef(ref)[1], true);
+    const c = findCell(row, ref, true);
+    if (xml === null) { row.removeChild(c); book.dirty.add(sheet); return; }
+    const frag = parse(xml.replace(/^<c\b(?![^>]*xmlns=)/, `<c xmlns="${NS}"`)).documentElement;
+    row.replaceChild(d.importNode(frag, true), c);
+    book.dirty.add(sheet);
+  }
+
+  async function save(book) {
+    const z = book.zip;
+    for (const name of book.dirty) z.file(book.sheets[name], ser(book.docs[name]));
+    // Drop the calc chain (Excel rebuilds it) and ask Excel to recalculate on open.
+    if (z.file('xl/calcChain.xml')) {
+      z.remove('xl/calcChain.xml');
+      const ct = parse(await z.file('[Content_Types].xml').async('string'));
+      for (const o of Array.from(ct.getElementsByTagName('Override'))) if (/calcChain/.test(o.getAttribute('PartName'))) o.parentNode.removeChild(o);
+      z.file('[Content_Types].xml', ser(ct));
+      const rels = parse(await z.file('xl/_rels/workbook.xml.rels').async('string'));
+      for (const r of Array.from(rels.getElementsByTagName('Relationship'))) if (/calcChain$/.test(r.getAttribute('Type'))) r.parentNode.removeChild(r);
+      z.file('xl/_rels/workbook.xml.rels', ser(rels));
+    }
+    const wbx = parse(await z.file('xl/workbook.xml').async('string'));
+    let cp = wbx.getElementsByTagName('calcPr')[0];
+    if (!cp) { cp = wbx.createElementNS(NS, 'calcPr'); wbx.documentElement.appendChild(cp); }
+    cp.setAttribute('fullCalcOnLoad', '1');
+    if (!cp.getAttribute('iterate')) cp.setAttribute('iterate', '1');
+    z.file('xl/workbook.xml', ser(wbx));
+    book.dirty.clear();
+    return z.generateAsync({ type: 'uint8array', compression: 'DEFLATE' });
+  }
+
+  return { open, grid, getValue, rawCell, setValue, setRaw, save, colName, colIdx, splitRef };
+};
+
+// ---- Tracker logic: mirrors the formulas in the workbook ----
+const Tracker = (() => {
+  const EPOCH = Date.UTC(1899, 11, 30);
+  const todaySerial = () => { const d = new Date(); return Math.round((Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) - EPOCH) / 864e5); };
+  const toDate = (s) => { const u = new Date(EPOCH + s * 864e5); return new Date(u.getUTCFullYear(), u.getUTCMonth(), u.getUTCDate()); };
+  const SETTING_KEYS = [
+    ['fu1', 'Follow-up 1', 5], ['fu2', 'Follow-up 2', 7], ['fu3', 'Follow-up 3', 10],
+    ['kwc', 'Check in with a green', 21], ['kwr', 'Check in with a referrer', 30], ['win', '"This week"', 7],
+    ['wref', 'Per referral', 20], ['wcap', 'Referral points cap', 40], ['wcon', 'Connected (green)', 10],
+    ['w1', 'Connected within 1', 15], ['w3', 'Connected within 3', 10], ['w7', 'Connected within 7', 5],
+    ['wcall', 'Call or chat', 10], ['wwarm', 'Warm relation', 5],
+    ['wt1', 'Works at a Tier 1', 10], ['wt2', 'Works at a Tier 2', 5], ['wt3', 'Works at a Tier 3', 0],
+  ];
+  function settings(grid) {
+    const out = {};
+    for (const [k, , d] of SETTING_KEYS) out[k] = d;
+    if (!grid) return out;
+    for (const [, m] of grid) {
+      const lab = m.get('A'); const v = m.get('B');
+      if (typeof lab !== 'string' || typeof v !== 'number') continue;
+      for (const [k, p] of SETTING_KEYS) if (lab.startsWith(p)) out[k] = v;
+    }
+    return out;
+  }
+  function tiers(grid) {
+    const map = new Map(); const rows = new Map(); let last = 3;
+    if (!grid) return { map, rows, last };
+    for (const [r, m] of grid) {
+      if (r < 4) continue;
+      const co = m.get('A');
+      if (typeof co === 'string' && co.trim()) {
+        rows.set(co.trim().toLowerCase(), r); last = Math.max(last, r);
+        const t = m.get('B'); if (typeof t === 'string' && /^Tier [123]$/.test(t)) map.set(co.trim().toLowerCase(), t);
+      }
+    }
+    return { map, rows, last };
+  }
+  const INPUTS = ['Name', 'Company', 'Role', 'Location', 'LinkedIn URL', 'Relation', 'Intro via', 'Batch', 'Date sent', 'Connected?', 'Connected date',
+    'Nudge 1 sent?', 'Nudge 1 date', 'Nudge 2 sent?', 'Nudge 2 date', 'Nudge 3 sent?', 'Nudge 3 date', 'Referrals', 'First referral date',
+    'Call / chat held?', 'Call date', 'Last check-in', 'Pause follow-ups?', 'Notes', 'Connection message'];
+  const DATES = new Set(['Date sent', 'Connected date', 'Nudge 1 date', 'Nudge 2 date', 'Nudge 3 date', 'First referral date', 'Call date', 'Last check-in']);
+
+  function people(grid, S, T, today = todaySerial()) {
+    const head = grid.get(1) || new Map();
+    const col = {};
+    for (const [c, v] of head) if (typeof v === 'string') col[v.trim()] = c;
+    if (!col.Name) throw new Error('The Contacts tab needs a "Name" column in row 1.');
+    const out = []; let lastRow = 1; let firstEmpty = null;
+    const maxRow = Math.max(...grid.keys());
+    for (let r = 2; r <= maxRow + 1; r++) {
+      const m = grid.get(r) || new Map();
+      const get = (h) => (col[h] ? m.get(col[h]) : undefined) ?? null;
+      const name = get('Name');
+      if (name === null || String(name).trim() === '') { if (firstEmpty === null) firstEmpty = r; continue; }
+      lastRow = r;
+      const p = { row: r };
+      for (const h of INPUTS) { let v = get(h); if (DATES.has(h) && typeof v !== 'number') v = null; p[h] = v; }
+      out.push(derive(p, S, T, today));
+    }
+    return { col, list: out, firstEmpty: firstEmpty ?? lastRow + 1 };
+  }
+
+  function derive(p, S, T, today) {
+    const Y = (h) => String(p[h] ?? '').trim().toUpperCase() === 'Y';
+    const n = (h) => (typeof p[h] === 'number' ? p[h] : 0);
+    const refs = typeof p.Referrals === 'number' ? p.Referrals : (+p.Referrals || 0);
+    const fs = (Y('Nudge 1 sent?') ? 1 : 0) + (Y('Nudge 2 sent?') ? 1 : 0) + (Y('Nudge 3 sent?') ? 1 : 0);
+    const sent = n('Date sent'), cd = n('Connected date');
+    const dtc = sent && cd ? Math.max(0, cd - sent) : null;
+    const nbg = cd ? ['Nudge 1 date', 'Nudge 2 date', 'Nudge 3 date'].filter((h) => n(h) && n(h) <= cd).length : null;
+    const last = Math.max(sent, cd, n('Nudge 1 date'), n('Nudge 2 date'), n('Nudge 3 date'), n('First referral date'), n('Call date'), n('Last check-in')) || null;
+    let stage = 'Waiting';
+    if (Y('Pause follow-ups?')) stage = 'Paused';
+    else if (refs > 0) stage = 'Referrer';
+    else if (Y('Connected?')) stage = 'Green';
+    else if (fs >= 3) stage = 'Gone quiet';
+    let next = null, action = '';
+    if (stage === 'Waiting') {
+      const lo = Math.max(sent, n('Nudge 1 date'), n('Nudge 2 date'), n('Nudge 3 date'));
+      next = lo ? lo + [S.fu1, S.fu2, S.fu3][fs] : today;
+      action = ['Nudge #1', 'Nudge #2', 'Last nudge'][fs];
+    } else if (stage === 'Green' || stage === 'Referrer') {
+      next = last ? last + (stage === 'Referrer' ? S.kwr : S.kwc) : today;
+      action = stage === 'Referrer' ? 'Say thanks, share news' : "Check in, ask what's next";
+    }
+    let status = '';
+    if (next !== null) status = next < today ? 'Late' : next === today ? 'Today' : next - today <= S.win ? 'This week' : 'Later';
+    const co = String(p.Company ?? '').trim();
+    const tier = co ? T.map.get(co.toLowerCase()) || 'Unrated' : '';
+    const rel = String(p.Relation ?? '');
+    let score = Math.min(S.wcap, refs * S.wref) + (Y('Connected?') ? S.wcon : 0)
+      + (dtc === null ? 0 : dtc <= 1 ? S.w1 : dtc <= 3 ? S.w3 : dtc <= 7 ? S.w7 : 0)
+      + (Y('Call / chat held?') ? S.wcall : 0)
+      + (['Alumni', 'Warm intro', 'Met in person', 'Inbound'].includes(rel) ? S.wwarm : 0)
+      + (tier === 'Tier 1' ? S.wt1 : tier === 'Tier 2' ? S.wt2 : tier === 'Tier 3' ? S.wt3 : 0);
+    return Object.assign(p, { green: Y('Connected?'), refs, fs, dtc, nbg, last, stage, next, action, status, tier, score, overdue: next !== null && next < today ? today - next : 0 });
+  }
+
+  return { todaySerial, toDate, settings, tiers, people, derive, INPUTS, DATES };
+})();
+
+if (typeof module !== 'undefined') module.exports = { NudgeCore, Tracker };

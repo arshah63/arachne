@@ -1,7 +1,7 @@
 {
   "name": "arachne",
   "productName": "Arachne",
-  "version": "2.0.0",
+  "version": "2.2.0",
   "description": "Arachne: a personal job search tracker (offline, data stays on your computer)",
   "main": "main.js",
   "scripts": {
@@ -19,7 +19,8 @@
       "main.js",
       "preload.js",
       "index.html",
-      "icon.png"
+      "icon.png",
+      "nudge/**"
     ],
     "win": {
       "target": "nsis",

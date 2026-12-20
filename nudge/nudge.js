@@ -1,0 +1,517 @@
+/* Nudge (Nudge) inside Arachne.
+   Your Excel outreach tracker is the master copy: this page reads it, writes single cells back into it,
+   and never stores outreach data in arachne-data.json. Needs the desktop app (window.desk.nx).
+   Uses Arachne's globals at call time: S, view, cur, q, render, nav, toast, esc, closeM, chips. */
+(() => {
+  const X = NudgeCore({ JSZip, DOMParser, XMLSerializer });
+  const T_ = Tracker;
+  const api = () => (window.desk && window.desk.nx) || null;
+  const el = id => document.getElementById(id);
+  const N = {
+    mode: 'boot', path: null, mtime: 0, locked: false, ignoreLock: false, S: null, T: null, data: null, lists: { rel: [], batch: [] },
+    undo: [], redo: [], lastSnap: 0, busy: Promise.resolve(), writing: false, lastSync: 0, err: '', found: null,
+    sub: 'today', more: {}, pq: '', pstage: '', psort: 'next', vers: null, slide: 0
+  };
+  const p2 = n => String(n).padStart(2, '0');
+  const fmt = s => { if (!s) return ''; const d = T_.toDate(s); return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', ...(d.getFullYear() !== new Date().getFullYear() ? { year: 'numeric' } : {}) }); };
+  const pct = (a, b) => (b ? Math.round((100 * a) / b) + '%' : '–');
+  const base = p => String(p || '').split(/[\\/]/).pop();
+  const tday = () => T_.todaySerial();
+  const same = (a, b) => (a ?? '') === (b ?? '') || (typeof a === 'number' && typeof b === 'number' && Math.abs(a - b) < 1e-9);
+  const first = p => String(p.Name).split(' ')[0];
+  const store = { get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }, set(k, v) { try { localStorage.setItem(k, v); } catch (e) {} } };
+
+  // ---------- company matching between jobs (arachne-data.json) and people (Excel) ----------
+  const coKey = s => String(s || '').toLowerCase().replace(/[.,'’]/g, '').replace(/&/g, ' and ')
+    .replace(/\b(inc|llc|ltd|limited|corp|corporation|co|company|plc|gmbh|group|holdings|technologies|technology)\b/g, '').replace(/\s+/g, ' ').trim();
+  const jobsAt = co => { const k = coKey(co); return k ? S.jobs.filter(j => coKey(j.company) === k) : []; };
+  const peopleAt = co => { const k = coKey(co); return k && N.data ? N.data.list.filter(p => coKey(p.Company) === k) : []; };
+
+  // ---------- load / poll ----------
+  function refresh() {
+    if (typeof view === 'undefined') return;
+    const a0 = document.activeElement, typing = a0 && a0.closest && a0.closest('#app') && /INPUT|TEXTAREA|SELECT/.test(a0.tagName);
+    if (view !== 'nudge') { if (!N.shown && N.mode === 'ready' && !typing) { N.shown = true; render(); if (cur) drawJob(); } else nav(); return; }
+    const a = document.activeElement;
+    if (a && a.closest && a.closest('#app') && /INPUT|TEXTAREA|SELECT/.test(a.tagName)) { nav(); chips(); N.stale = true; return; }
+    render();
+  }
+  async function boot() {
+    const nx = api();
+    if (!nx) { N.mode = 'nodesk'; return; }
+    N.path = await nx.path().catch(() => null);
+    if (N.path) { await load(); poll(); reminders(); } else { N.mode = 'setup'; refresh(); }
+  }
+  async function load(announce) {
+    try {
+      const r = await api().read();
+      if (!r) { N.mode = 'setup'; N.path = null; refresh(); return; }
+      const book = await X.open(r.bytes);
+      const sg = await X.grid(book, 'Settings').catch(() => null);
+      const S2 = T_.settings(sg);
+      const T = T_.tiers(await X.grid(book, 'Company tiers').catch(() => null));
+      const data = T_.people(await X.grid(book, 'Contacts'), S2, T);
+      const lists = { rel: [], batch: [] };
+      if (sg) for (const [row, m] of sg) if (row >= 4) { if (typeof m.get('D') === 'string') lists.rel.push(m.get('D')); if (typeof m.get('E') === 'string') lists.batch.push(m.get('E')); }
+      Object.assign(N, { mode: 'ready', path: r.path, mtime: r.mtime, locked: r.locked, S: S2, T, data, lists, lastSync: Date.now(), err: '' });
+      if (!N.locked) N.ignoreLock = false;
+      refresh();
+      if (announce && view === 'nudge') toast('Picked up the latest from the file.');
+    } catch (e) {
+      N.mode = 'error'; N.err = e.message || String(e); refresh();
+    }
+  }
+  function poll() {
+    clearInterval(N.pollT);
+    N.pollT = setInterval(async () => {
+      if (N.writing || !N.path) return;
+      try {
+        const s = await api().stat(); if (!s) return;
+        if (s.mtime !== N.mtime) await load(true);
+        else if (s.locked !== N.locked) { N.locked = s.locked; if (!s.locked) N.ignoreLock = false; refresh(); }
+        else if (N.stale && view === 'nudge') { N.stale = false; refresh(); }
+      } catch (e) {}
+    }, 4000);
+  }
+  addEventListener('focus', () => { if (N.path && !N.writing) api().stat().then(s => { if (s && s.mtime !== N.mtime) load(true); }).catch(() => {}); });
+
+  // ---------- writes, undo, versions ----------
+  function queue(fn) { N.busy = N.busy.then(fn).catch(e => { N.writing = false; toast('Could not save: ' + (e.message || e)); }); return N.busy; }
+  const writable = () => { if (N.locked && !N.ignoreLock) { toast('Excel has the file open. Close it there (or click the status chip), then try again.'); return false; } return true; };
+  async function fresh() { const r = await api().read(); N.locked = r.locked; return X.open(r.bytes); } // always edit the newest copy, so Excel's saved edits survive
+  async function snapshot(force) { if (!force && Date.now() - N.lastSnap < 10 * 60e3) return; await api().snap(); N.lastSnap = Date.now(); }
+  async function writeOut(book) { N.writing = true; try { N.mtime = await api().write(await X.save(book)); } finally { N.writing = false; } }
+  function commit(label, edits, fromRedo) {
+    return queue(async () => {
+      const book = await fresh(); if (!writable()) return;
+      const before = [];
+      for (const e of edits) before.push({ sheet: e.sheet, ref: e.ref, raw: await X.rawCell(book, e.sheet, e.ref) });
+      await snapshot(false);
+      for (const e of edits) await X.setValue(book, e.sheet, e.ref, e.value);
+      await writeOut(book);
+      N.undo.push({ label, before, after: edits, at: Date.now() }); if (N.undo.length > 300) N.undo.shift();
+      if (!fromRedo) N.redo = [];
+      await load();
+      toast(label, 1);
+    });
+  }
+  function undo() {
+    const top = N.undo[N.undo.length - 1];
+    if (top && top.job) { N.undo.pop(); N.redo.push(top); undoS(); return Promise.resolve(); }
+    return queue(async () => {
+      const op = N.undo[N.undo.length - 1];
+      if (!op) { toast('Nothing to undo'); return; }
+      const book = await fresh(); if (!writable()) return;
+      for (const e of op.after) if (!same(await X.getValue(book, e.sheet, e.ref), e.value)) { N.undo.pop(); toast(`Can't undo "${op.label}". That cell changed in Excel since.`); refresh(); return; }
+      await snapshot(false);
+      for (const b of op.before) await X.setRaw(book, b.sheet, b.ref, b.raw);
+      await writeOut(book);
+      N.undo.pop(); N.redo.push(op);
+      await load(); toast('Undone: ' + op.label);
+    });
+  }
+  function redo() {
+    const op = N.redo.pop(); if (!op) { toast('Nothing to redo'); return; }
+    if (op.job) { N.undo.push(op); redoS(); return; }
+    commit(op.label, op.after, true);
+  }
+
+  // ---------- edits ----------
+  const ref = (h, row) => { const c = N.data.col[h]; if (!c) throw new Error(`The Contacts tab has no "${h}" column.`); return { sheet: 'Contacts', ref: c + row }; };
+  const E = (p, h, v) => ({ ...ref(h, p.row), value: v });
+  const byRow = r => N.data && N.data.list.find(p => p.row === +r);
+  function act(row, kind) {
+    const p = byRow(row); if (!p) return;
+    const f = first(p);
+    if (kind === 'nudge') { const k = p.fs + 1; if (k > 3) return; commit(`Logged nudge #${k} to ${f}.`, [E(p, `Nudge ${k} sent?`, 'Y'), E(p, `Nudge ${k} date`, tday())]); }
+    else if (kind === 'green') { const ed = [E(p, 'Connected?', 'Y')]; if (!p['Connected date']) ed.push(E(p, 'Connected date', tday())); commit(`${f} turned green.`, ed); }
+    else if (kind === 'ref') {
+      const ed = [E(p, 'Referrals', p.refs + 1)]; if (!p['First referral date']) ed.push(E(p, 'First referral date', tday()));
+      if (!p.green) { ed.push(E(p, 'Connected?', 'Y')); if (!p['Connected date']) ed.push(E(p, 'Connected date', tday())); }
+      commit(`${f} is at ${p.refs + 1} referral${p.refs ? 's' : ''}.`, ed);
+    }
+    else if (kind === 'checkin') commit(`Checked in with ${f}.`, [E(p, 'Last check-in', tday())]);
+    else if (kind === 'pause') commit(`Leaving ${f} alone.`, [E(p, 'Pause follow-ups?', 'Y')]);
+    else if (kind === 'unpause') commit(`${f} is back on the list.`, [E(p, 'Pause follow-ups?', null)]);
+  }
+  function tierEdits(company, tier) {
+    const lc = company.trim().toLowerCase(); let r = N.T.rows.get(lc); const ed = [];
+    if (!r) { r = N.T.last + 1; ed.push({ sheet: 'Company tiers', ref: 'A' + r, value: company.trim() }); }
+    ed.push({ sheet: 'Company tiers', ref: 'B' + r, value: tier || null });
+    return ed;
+  }
+  function setTier(row, tier) { const p = byRow(row); if (p && p.Company) commit(`${p.Company} is now ${tier || 'unrated'}.`, tierEdits(String(p.Company), tier)); }
+
+  // ---------- counts ----------
+  function due() {
+    const l = [...(N.data ? N.data.list : []), ...jobItems()];
+    return { late: l.filter(p => p.status === 'Late').length, today: l.filter(p => p.status === 'Today').length, week: l.filter(p => p.status === 'This week').length };
+  }
+  function reminders() {
+    clearInterval(N.remT);
+    const tick = () => {
+      if (store.get('arachne.nudge.remind') !== '1' || typeof Notification === 'undefined') return;
+      const now = new Date(), key = `${now.getFullYear()}-${now.getMonth()}-${now.getDate()}`;
+      if (now.getHours() < 9 || store.get('arachne.nudge.notified') === key) return;
+      const { late, today } = due(); if (!late && !today) return;
+      const pp = N.data ? N.data.list.filter(p => p.status === 'Late' || p.status === 'Today').length : 0, jj = late + today - pp;
+      const top = N.data && N.data.list.filter(p => p.status === 'Late' || p.status === 'Today').sort((a, b) => b.overdue - a.overdue)[0];
+      const n = new Notification('Arachne · Nudge', { body: [pp ? `${pp} ${pp === 1 ? 'person' : 'people'} to nudge` : '', jj ? `${jj} job${jj === 1 ? '' : 's'} to apply to or follow up on` : ''].filter(Boolean).join(' and ') + ` today${late ? `, ${late} late` : ''}.${top ? ` Start with ${top.Name}${top.Company ? ` at ${top.Company}` : ''}.` : ''}` });
+      n.onclick = () => { window.focus(); show('today'); };
+      store.set('arachne.nudge.notified', key);
+    };
+    tick(); N.remT = setInterval(tick, 15 * 60e3);
+  }
+  function toggleRemind() {
+    const on = store.get('arachne.nudge.remind') === '1';
+    store.set('arachne.nudge.remind', on ? '0' : '1');
+    toast(on ? 'Daily reminder off.' : "Daily reminder on. You'll get one note a day after 9 AM while Arachne is open.");
+    reminders(); render();
+  }
+
+  // ---------- page ----------
+  const SUBS = [['today', 'Today'], ['people', 'People'], ['insights', "What's working"], ['history', 'History']];
+  function show(s) { view = 'nudge'; N.sub = s; render(); }
+  function page() {
+    const nx = api(), ready = nx && N.mode === 'ready';
+    if (!ready) N.sub = 'today';
+    const tabs = ready ? SUBS : SUBS.slice(0, 1);
+    let chip = '';
+    if (ready) chip = N.locked && !N.ignoreLock
+      ? `<button class="nx-st warn" onclick="NX.lock()" title="Click to edit anyway">● Open in Excel, read-only here</button>`
+      : `<button class="nx-st" onclick="NX.reload(1)" title="${esc(N.path)}. Click to reload.">● Synced ${p2(new Date(N.lastSync).getHours())}:${p2(new Date(N.lastSync).getMinutes())}</button>`;
+    const body = { today: today, people: people, insights: insights, history: history }[N.sub]();
+    return `<div class="bar"><div class="tabs nx-tabs">${tabs.map(([k, l]) => `<button class="${k === N.sub ? 'on' : ''}" onclick="NX.show('${k}')">${l}</button>`).join('')}</div>
+      <span style="flex:1"></span>${chip}${ready ? `<button onclick="NX.excel()" title="Open the tracker in Excel">Open in Excel</button><button class="p" onclick="NX.edit()">＋ Add someone</button>` : ''}</div>${body}`;
+  }
+  function trackerBox() { // shown under Today when the outreach tracker isn't connected
+    const nx = api();
+    if (!nx) return `<div class="box"><b>Outreach needs the desktop app</b><p class="m">People to nudge come from your Excel outreach tracker, which a browser can't reach. Open Arachne from the desktop app to see them here too.</p></div>`;
+    if (N.mode === 'boot') return `<p class="m">Opening your outreach tracker…</p>`;
+    if (N.mode === 'error') return `<div class="box"><b>Couldn't read ${esc(base(N.path))}</b><p class="m">${esc(N.err)}</p><div class="ra"><button class="p" onclick="NX.reload()">Try again</button><button onclick="NX.choose()">Use a different file</button></div></div>`;
+    return setupHTML();
+  }
+  function setupHTML() {
+    if (!N.found) { if (!N.finding) { N.finding = true; api().find().then(f => { N.found = f; N.finding = false; refresh(); }).catch(() => { N.found = []; N.finding = false; refresh(); }); } return `<p class="m">Looking for your Outreach_Tracker.xlsx…</p>`; }
+    const f = N.found;
+    return `<div class="box"><b>Connect your outreach tracker</b>
+      <p class="m">Nudge reads and writes your Excel tracker directly. Excel stays the master copy: Arachne changes only the cells you log here, and saves a copy of the file into a versions folder next to it before editing.</p>
+      ${f.length ? f.map((x, i) => `<div class="nx-card"><div style="flex:1;min-width:0"><b>${esc(base(x.path))}</b><div class="m">${esc(x.where)} · ${esc(x.path)}</div></div><button class="p" onclick="NX.use(${i})">Use this one</button></div>`).join('')
+        : `<p class="m">No Outreach_Tracker.xlsx found in OneDrive, Documents or Downloads.</p>`}
+      <div class="ra"><button ${f.length ? '' : 'class="p"'} onclick="NX.choose()">Choose a file…</button><button onclick="NX.rescan()">Look again</button></div></div>`;
+  }
+
+  // ---------- Today ----------
+  function jobsChip(p) {
+    const n = p.Company ? jobsAt(p.Company).length : 0;
+    return n ? `<a href="#" class="tag nx-jl" onclick="NX.jobs(${p.row});return false" title="Show these jobs on the board">💼 ${n} job${n > 1 ? 's' : ''} here</a>` : '';
+  }
+  function cardHTML(p) {
+    const li = typeof p['LinkedIn URL'] === 'string' && /^https:\/\//.test(p['LinkedIn URL']) ? ` · <a href="${esc(p['LinkedIn URL'])}" target="_blank" rel="noopener">LinkedIn ↗</a>` : '';
+    const when = p.status === 'Late' ? `${p.overdue} day${p.overdue === 1 ? '' : 's'} late` : p.status === 'Today' ? 'Due today' : `Due ${fmt(p.next)}`;
+    const last = p.last ? `last touch ${fmt(p.last)}` : 'no dates on file yet';
+    const main = p.stage === 'Waiting'
+      ? `<button class="p" onclick="NX.act(${p.row},'nudge')">Sent ${p.fs === 2 ? 'last nudge' : 'nudge #' + (p.fs + 1)}</button><button onclick="NX.act(${p.row},'green')">They replied</button>`
+      : `<button class="p" onclick="NX.act(${p.row},'checkin')">Checked in</button><button onclick="NX.act(${p.row},'ref')">+1 referral</button>`;
+    return `<div class="nx-card nx-${esc(p.status.replace(' ', ''))}"><div style="flex:1;min-width:0">
+      <div><b>${esc(p.Name)}</b> <span class="nx-chip nx-${esc(p.status.replace(' ', ''))}">${esc(when)}</span></div>
+      <div class="m">${esc([p.Role, p.Company].filter(Boolean).join(' at '))}${p.Relation ? ' · ' + esc(p.Relation) : ''}${li}</div>
+      <div style="margin-top:4px">Send: <b>${esc(p.action)}</b> <span class="m">(${esc(last)})</span> ${jobsChip(p)}</div></div>
+      <div class="nx-acts">${main}<button class="g" onclick="NX.edit(${p.row})">Open</button><button class="g" onclick="NX.act(${p.row},'pause')" title="No more reminders for this person">Leave alone</button></div></div>`;
+  }
+  // ---------- Job nudges (from Arachne's own jobs, saved in arachne-data.json) ----------
+  const isoSer = v => { const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(v || ''); return m ? Math.round((Date.UTC(+m[1], m[2] - 1, +m[3]) - Date.UTC(1899, 11, 30)) / 864e5) : null; };
+  const tsSer = v => { const d = new Date(v); return isNaN(d) ? null : Math.round((Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) - Date.UTC(1899, 11, 30)) / 864e5); };
+  const serIso = s => serToISO(s);
+  const stOf = (next, t, win = 7) => next < t ? 'Late' : next === t ? 'Today' : next - t <= win ? 'This week' : 'Later';
+  const appliedCol = () => S.cols.find(c => /^applied$/i.test(c.name)) || S.cols[1] || S.cols[0];
+  const savedCol = c => c && (c.id === S.cols[0].id || /saved|wish/i.test(c.name)) && !/^applied$/i.test(c.name);
+  function jobItems() {
+    const t = tday(), out = [], ad = +S.set.applyDays || 3, fd = +S.set.days || 7;
+    for (const j of S.jobs) {
+      const col = colOf(j), dl = isoSer(j.deadline), snooze = isoSer(j.snooze);
+      if (savedCol(col) && !j.applied) { // saved but not applied yet: apply within N days of saving, before the deadline
+        let next = (tsSer(j.added) ?? t) + ad;
+        if (dl !== null) next = Math.min(next, dl - 1);
+        if (snooze !== null) next = Math.max(next, snooze);
+        const why = dl !== null && dl < t ? `deadline passed ${fmt(dl)}` : dl !== null ? `apply by ${fmt(dl)}` : `saved ${fmt(tsSer(j.added))}`;
+        out.push({ kind: 'apply', j, next, why, star: j.star, dl });
+      } else if (/^applied$/i.test(col.name)) { // applied and quiet: follow up every N days (Settings)
+        const last = Math.max(tsSer(j.movedAt) ?? 0, isoSer(j.applied) ?? 0, isoSer(j.fu) ?? 0);
+        let next = (last || t) + fd; if (snooze !== null) next = Math.max(next, snooze);
+        out.push({ kind: 'follow', j, next, why: j.fu ? `last followed up ${fmt(isoSer(j.fu))}` : `applied ${fmt(last)}` });
+      }
+      for (const iv of j.interviews || []) { // interviews in the next week: prep
+        const d = isoSer(iv.when); if (d === null || d < t || d - t > 7) continue;
+        out.push({ kind: 'prep', j, next: d, iv, why: `${iv.type || 'Interview'} ${d === t ? 'today' : fmt(d)}${/T(\d\d:\d\d)/.test(iv.when) ? ' at ' + iv.when.slice(11, 16) : ''}` });
+      }
+    }
+    for (const x of out) { x.status = stOf(x.next, t); x.overdue = x.next < t ? t - x.next : 0; x.score = x.star ? 50 : 0; }
+    return out;
+  }
+  function jobCard(x) {
+    const j = x.j, when = x.status === 'Late' ? `${x.overdue} day${x.overdue === 1 ? '' : 's'} late` : x.status === 'Today' ? 'Due today' : `Due ${fmt(x.next)}`;
+    const ppl = j.company ? peopleAt(j.company) : [], refs = ppl.reduce((s, p) => s + p.refs, 0);
+    const pc = ppl.length ? `<a href="#" class="tag" onclick="NX.company(${esc(JSON.stringify(String(j.company)))});return false" title="Your outreach at ${esc(j.company)}">🤝 ${ppl.length} contact${ppl.length > 1 ? 's' : ''}${refs ? ` · ${refs} referral${refs > 1 ? 's' : ''}` : ''}</a>` : '';
+    const post = isUrl(j.url) ? `<a class="nx-lnk" href="${esc(j.url)}" target="_blank" rel="noopener">Posting ↗</a>` : '';
+    const what = { apply: 'Apply', follow: 'Follow up on your application', prep: 'Prep for interview' }[x.kind];
+    const main = x.kind === 'apply' ? `<button class="p" onclick="NX.job('${j.id}','applied')">Applied ✓</button>${post}<button onclick="NX.job('${j.id}','snooze')" title="Ask again in 3 days">Later</button>`
+      : x.kind === 'follow' ? `<button class="p" onclick="NX.job('${j.id}','fu')">Followed up</button><button onclick="NX.job('${j.id}','snooze')" title="Ask again in 3 days">Later</button>`
+      : '';
+    return `<div class="nx-card nx-job nx-${esc(x.status.replace(' ', ''))}"><div style="flex:1;min-width:0">
+      <div><span class="nx-kind">💼 Job</span> <b>${esc(j.title || 'Untitled')}</b> <span class="nx-chip nx-${esc(x.status.replace(' ', ''))}">${esc(when)}</span>${j.star ? ' ★' : ''}</div>
+      <div class="m">${esc([j.company, j.location].filter(Boolean).join(' · '))} · ${esc(colName(j.col))}</div>
+      <div style="margin-top:4px">Do: <b>${esc(what)}</b> <span class="m">(${esc(x.why)})</span> ${pc}</div></div>
+      <div class="nx-acts">${main}<button class="g" onclick="openJob('${j.id}')">Open</button></div></div>`;
+  }
+  function jobAct(id, kind) {
+    const j = S.jobs.find(x => x.id === id); if (!j) return;
+    const nm = j.title || 'job';
+    if (kind === 'applied') { const c = appliedCol(); moveJob(j, c.id); if (!j.applied) j.applied = today(); N.undo.push({ job: 1, label: `Applied to ${nm}.`, at: Date.now() }); render(); toast(`Applied to ${nm}. Moved to ${c.name}.`, 1); }
+    else if (kind === 'fu') { j.fu = today(); log(j, 'Followed up'); N.undo.push({ job: 1, label: `Followed up on ${nm}.`, at: Date.now() }); render(); toast(`Followed up on ${nm}. Next reminder in ${S.set.days} days.`, 1); }
+    else if (kind === 'snooze') { j.snooze = serIso(tday() + 3); N.undo.push({ job: 1, label: `Snoozed ${nm}.`, at: Date.now() }); render(); toast(`${nm} comes back in 3 days.`, 1); }
+    N.redo = [];
+  }
+
+  // ---------- Today: people and jobs in one list ----------
+  function today() {
+    const ready = N.mode === 'ready' && N.data, show = N.show || 'all';
+    const P = ready ? N.data.list.filter(p => p.status).map(p => ({ kind: 'person', p, status: p.status, overdue: p.overdue, score: p.score, next: p.next })) : [];
+    const Jx = jobItems();
+    const all = [...(show === 'jobs' ? [] : P), ...(show === 'people' ? [] : Jx)];
+    const cnt = s => all.filter(x => x.status === s).length;
+    const late = cnt('Late'), td = cnt('Today'), week = cnt('This week'), n = late + td;
+    const g = s => all.filter(x => x.status === s).sort((a, b) => b.overdue - a.overdue || (a.next ?? 0) - (b.next ?? 0) || b.score - a.score);
+    let html = '';
+    for (const [s, label] of [['Late', 'Late, oldest first'], ['Today', 'Due today'], ['This week', 'Coming up this week']]) {
+      const list = g(s); if (!list.length) continue;
+      const lim = N.more[s] ? list.length : 25;
+      html += `<h3 class="nx-grp">${esc(label)} <span class="cnt">${list.length}</span></h3>` + list.slice(0, lim).map(x => x.kind === 'person' ? cardHTML(x.p) : jobCard(x)).join('');
+      if (list.length > lim) html += `<button class="add" onclick="NX.more('${s}')">Show all ${list.length}</button>`;
+    }
+    const noDate = ready ? N.data.list.filter(p => p.status === 'Today' && !p.last).length : 0;
+    const remind = store.get('arachne.nudge.remind') === '1';
+    const pj = Jx.filter(x => x.status === 'Late' || x.status === 'Today').length, pp = P.filter(x => x.status === 'Late' || x.status === 'Today').length;
+    const seg = [['all', 'Everything'], ['people', `People${ready ? ' · ' + pp : ''}`], ['jobs', `Jobs · ${pj}`]].map(([k, l]) => `<button class="${k === show ? 'on' : ''}" onclick="NX.only('${k}')">${l}</button>`).join('');
+    return `<main><div class="kpi">${[['Waiting on you', n, '#D62839'], ['Late', late, '#B81F2F'], ['Due today', td, '#1F4DB8'], ['This week', week, '#22A6C9']].map(x => `<div class="k" style="border-top:3px solid ${x[2]}"><div class="m">${x[0]}</div><div class="n">${x[1]}</div></div>`).join('')}</div>
+      <div class="nx-seg">${seg}<span style="flex:1"></span>${typeof Notification !== 'undefined' ? `<button class="g" onclick="NX.remind()">${remind ? '🔔 Daily reminder on' : '🔕 Remind me every morning'}</button>` : ''}</div>
+      <p class="m">${noDate && show !== 'jobs' ? `${noDate} of today's people have no dates on file. They show as due today until you log something. ` : ''}Saved jobs come up ${+S.set.applyDays || 3} days after you save them (sooner if the deadline is close), and applications every ${S.set.days} days until they move. Change both in Settings.</p>
+      ${html || `<div class="empty"><b>All caught up.</b><p class="m">People and jobs come back here when it's their turn.</p></div>`}
+      ${ready || show === 'jobs' ? '' : trackerBox()}</main>`;
+  }
+
+  // ---------- People ----------
+  function filtered() {
+    const qq = N.pq.trim().toLowerCase(), k = coKey(N.pq);
+    const l = N.data.list.filter(p => (!N.pstage || p.stage === N.pstage) && (!qq || [p.Name, p.Company, p.Role, p.Notes, p.Relation, p.Batch].some(v => String(v ?? '').toLowerCase().includes(qq)) || (k && coKey(p.Company) === k)));
+    const cmp = { next: (a, b) => (a.next ?? 1e9) - (b.next ?? 1e9), score: (a, b) => b.score - a.score, name: (a, b) => String(a.Name).localeCompare(String(b.Name)), company: (a, b) => String(a.Company ?? '').localeCompare(String(b.Company ?? '')) }[N.psort];
+    return l.sort(cmp);
+  }
+  function rows() {
+    const l = filtered();
+    const tierSel = p => p.Company ? `<select onclick="event.stopPropagation()" onchange="NX.tier(${p.row},this.value)" aria-label="Tier">${['', 'Tier 1', 'Tier 2', 'Tier 3'].map(t => `<option value="${t}"${(p.tier === t || (!t && p.tier === 'Unrated')) ? ' selected' : ''}>${t || 'Unrated'}</option>`).join('')}</select>` : '';
+    return { n: l.length, html: l.map(p => { const nj = p.Company ? jobsAt(p.Company).length : 0; return `<tr class="nx-row" onclick="NX.edit(${p.row})"><td><b>${esc(p.Name)}</b><br><span class="m">${esc(p.Role)}</span></td><td>${esc(p.Company)}${nj ? `<br><a href="#" class="m" onclick="event.stopPropagation();NX.jobs(${p.row});return false">💼 ${nj} job${nj > 1 ? 's' : ''}</a>` : ''}</td><td>${tierSel(p)}</td><td><span class="nx-chip nx-${esc(p.stage.replace(' ', ''))}">${esc(p.stage)}</span></td><td>${p.next ? `<span class="nx-chip nx-${esc(p.status.replace(' ', ''))}">${esc(p.status === 'Late' ? p.overdue + 'd late' : p.status === 'Today' ? 'Today' : fmt(p.next))}</span>` : ''}</td><td class="nx-num">${p.fs}</td><td class="nx-num">${p.refs || ''}</td><td class="nx-num">${p.score}</td></tr>`; }).join('') };
+  }
+  function people() {
+    const r = rows();
+    return `<main><div class="bar" style="padding:8px 0 12px"><input id="nx-q" placeholder="🔍 Search name, company, notes" value="${esc(N.pq)}" oninput="NX.pq(this.value)" style="flex:1;max-width:340px">
+      <select onchange="NX.pf('pstage',this.value)"><option value="">Every stage</option>${['Waiting', 'Green', 'Referrer', 'Gone quiet', 'Paused'].map(s => `<option ${s === N.pstage ? 'selected' : ''}>${s}</option>`).join('')}</select>
+      <select onchange="NX.pf('psort',this.value)">${[['next', 'Next nudge'], ['score', 'Value score'], ['name', 'Name'], ['company', 'Company']].map(o => `<option value="${o[0]}" ${N.psort === o[0] ? 'selected' : ''}>Sort: ${o[1]}</option>`).join('')}</select>
+      <span class="m" id="nx-count">${r.n} of ${N.data.list.length}</span></div>
+      <div class="scr box" style="padding:6px 12px"><table width="100%" class="nx-t"><thead><tr><th>Name</th><th>Company</th><th>Tier</th><th>Stage</th><th>Next nudge</th><th class="nx-num">Nudges</th><th class="nx-num">Referrals</th><th class="nx-num">Value</th></tr></thead><tbody id="nx-body">${r.html}</tbody></table></div></main>`;
+  }
+  function pq(v) { N.pq = v; const r = rows(); const b = el('nx-body'); if (b) b.innerHTML = r.html; const c = el('nx-count'); if (c) c.textContent = `${r.n} of ${N.data.list.length}`; }
+
+  // ---------- Editor ----------
+  const serToISO = s => { if (!s) return ''; const d = T_.toDate(s); return `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}`; };
+  const isoToSer = v => { if (!v) return null; const [y, m, d] = v.split('-').map(Number); return Math.round((Date.UTC(y, m - 1, d) - Date.UTC(1899, 11, 30)) / 864e5); };
+  const FLAGS = { 'Connected?': 'Connected date', 'Nudge 1 sent?': 'Nudge 1 date', 'Nudge 2 sent?': 'Nudge 2 date', 'Nudge 3 sent?': 'Nudge 3 date', 'Call / chat held?': 'Call date', 'Pause follow-ups?': null };
+  const fid = h => 'nf-' + h.replace(/\W/g, '');
+  function edit(row, pre) {
+    if (!N.data) return;
+    const p = row ? byRow(row) : null, isNew = !p, r = isNew ? N.data.firstEmpty : p.row;
+    const v = h => (isNew ? (pre && pre[h] !== undefined ? pre[h] : h === 'Date sent' ? tday() : null) : p[h]);
+    const text = (h, type = 'text') => `<div><label>${esc(h)}</label><input id="${fid(h)}" type="${type}" value="${esc(v(h) ?? '')}"></div>`;
+    const date = h => `<div><label>${esc(h)}</label><input id="${fid(h)}" type="date" value="${serToISO(v(h))}"></div>`;
+    const flag = h => `<div><label>&nbsp;</label><label class="nx-yn"><input id="${fid(h)}" type="checkbox"${String(v(h) ?? '').toUpperCase() === 'Y' ? ' checked' : ''}> ${esc(h.replace('?', ''))}</label></div>`;
+    const opts = (h, list) => `<div><label>${esc(h)}</label><select id="${fid(h)}"><option value=""></option>${[...new Set([...list, v(h)].filter(Boolean))].map(o => `<option${o === v(h) ? ' selected' : ''}>${esc(o)}</option>`).join('')}</select></div>`;
+    const tier = !isNew && p.Company ? p.tier : '';
+    const nj = !isNew && p.Company ? jobsAt(p.Company) : [];
+    $('#modal').innerHTML = `<div class="ov" onclick="if(event.target==this)closeM()"><div class="md wide"><div class="mh"><h3 style="margin:0">${isNew ? 'Someone new' : esc(p.Name)}</h3><button class="g" onclick="closeM()">✕</button></div>
+      <p class="m">${isNew ? 'Goes on the next empty row of Contacts. Date sent defaults to today.' : `Row ${r} in Contacts · ${esc(p.stage)} · value ${p.score}`}</p>
+      ${nj.length ? `<div class="sub"><b>Jobs you're tracking at ${esc(p.Company)}:</b> ${nj.map(j => `<a href="#" onclick="closeM();openJob('${j.id}');return false">${esc(j.title || 'Untitled')}</a> <span class="m">(${esc(colName(j.col))})</span>`).join(' · ')}</div>` : ''}
+      <div class="f">
+        ${text('Name')}${text('Company')}
+        <div><label>Company tier</label><select id="nf-tier"><option value="">Unrated</option>${['Tier 1', 'Tier 2', 'Tier 3'].map(t => `<option${t === tier ? ' selected' : ''}>${t}</option>`).join('')}</select></div>
+        ${text('Role')}${text('Location')}${text('LinkedIn URL', 'url')}
+        ${opts('Relation', N.lists.rel)}${text('Intro via')}${opts('Batch', N.lists.batch)}${date('Date sent')}
+        ${flag('Connected?')}${date('Connected date')}
+        ${flag('Nudge 1 sent?')}${date('Nudge 1 date')}${flag('Nudge 2 sent?')}${date('Nudge 2 date')}${flag('Nudge 3 sent?')}${date('Nudge 3 date')}
+        <div><label>Referrals</label><input id="nf-Referrals" type="number" min="0" step="1" value="${esc(v('Referrals') ?? '')}"></div>${date('First referral date')}
+        ${flag('Call / chat held?')}${date('Call date')}${date('Last check-in')}${flag('Pause follow-ups?')}
+      </div>
+      <label class="lb" style="margin-top:12px">Notes</label><textarea id="nf-Notes">${esc(v('Notes') ?? '')}</textarea>
+      <label class="lb" style="margin-top:12px">Connection message</label><textarea id="nf-Connectionmessage">${esc(v('Connection message') ?? '')}</textarea>
+      <div class="mf"><button onclick="closeM()">Cancel</button><button class="p" onclick="NX.saveEdit(${isNew ? 0 : p.row})">${isNew ? 'Add to tracker' : 'Save'}</button></div></div></div>`;
+    setTimeout(() => { const e = el('nf-Name'); if (e) e.focus(); });
+  }
+  function saveEdit(row) {
+    const p = row ? byRow(row) : null, isNew = !p;
+    const val = h => el(fid(h));
+    const name = val('Name').value.trim(); if (!name) { toast('A name, at least.'); return; }
+    const edits = [], tgt = isNew ? { row: N.data.firstEmpty } : p;
+    const cur0 = h => (isNew ? null : p[h]);
+    const put = (h, nv) => { if (!same(cur0(h), nv)) edits.push(E(tgt, h, nv)); };
+    try {
+      for (const h of ['Name', 'Company', 'Role', 'Location', 'LinkedIn URL', 'Relation', 'Intro via', 'Batch', 'Notes', 'Connection message']) { const x = val(h).value.trim(); put(h, x === '' ? null : x); }
+      for (const h of T_.DATES) put(h, isoToSer(val(h).value));
+      for (const [h, d] of Object.entries(FLAGS)) { const on = val(h).checked; put(h, on ? 'Y' : null); if (on && d && !val(d).value && !cur0(d)) put(d, tday()); }
+      const rv = val('Referrals').value, rn = rv === '' ? null : Math.max(0, Math.round(+rv)); put('Referrals', rn);
+      if (rn > 0 && !val('First referral date').value && !cur0('First referral date')) put('First referral date', tday());
+    } catch (e) { toast(e.message); return; }
+    const co = val('Company').value.trim(), nt = el('nf-tier').value, oldTier = co ? N.T.map.get(co.toLowerCase()) || '' : '';
+    if (co && nt !== oldTier) edits.push(...tierEdits(co, nt));
+    closeM();
+    if (edits.length) commit(isNew ? `Added ${name}.` : `Saved ${name.split(' ')[0]}.`, edits);
+  }
+
+  // ---------- What's working ----------
+  function stats() {
+    const L = N.data.list, n = L.length;
+    const green = L.filter(p => p.green || p.refs > 0).length, refs = L.reduce((s, p) => s + p.refs, 0), referrers = L.filter(p => p.refs > 0).length;
+    const d = L.map(p => p.dtc).filter(x => x !== null).sort((a, b) => a - b);
+    const med = d.length ? (d.length % 2 ? d[(d.length - 1) / 2] : (d[d.length / 2 - 1] + d[d.length / 2]) / 2) : null;
+    const group = (key, min = 1) => { const m = new Map(); for (const p of L) { const k = key(p); if (!k) continue; const g = m.get(k) || { k, n: 0, g: 0, r: 0 }; g.n++; if (p.green || p.refs > 0) g.g++; g.r += p.refs; m.set(k, g); } return [...m.values()].filter(g => g.n >= min); };
+    return { L, n, green, refs, referrers, d, med, group };
+  }
+  const rateRows = groups => groups.sort((a, b) => (b.n >= 3) - (a.n >= 3) || b.g / b.n - a.g / a.n || b.n - a.n).map(g => ({ label: g.k, value: g.g / g.n, text: pct(g.g, g.n), small: `${g.g} of ${g.n}${g.n < 3 ? ', too few to read' : ''}`, tip: `${g.k}: ${g.g} of ${g.n} turned green` }));
+  function charts() {
+    const s = stats(), out = [];
+    out.push({ title: 'From message to referral', sub: 'Everyone you have messaged, how many talked back, and how many went to bat for you.', max: s.n,
+      rows: [{ label: 'Messaged', value: s.n, text: String(s.n) }, { label: 'Turned green', value: s.green, text: String(s.green), small: pct(s.green, s.n) }, { label: 'Referred you', value: s.referrers, text: String(s.referrers), small: pct(s.referrers, s.n) }] });
+    const rel = s.group(p => p.Relation || null);
+    if (rel.length) out.push({ title: 'Who talks back, by relation', sub: 'Share who turned green.', max: 1, rows: rateRows(rel) });
+    const tier = s.group(p => p.tier || null);
+    if (tier.length) out.push({ title: 'Does company tier matter?', sub: tier.every(g => g.k === 'Unrated') ? 'Every company is unrated so far. Set tiers on the People tab.' : 'Share who turned green, by the tier you gave their company.', max: 1, rows: rateRows(tier) });
+    const co = s.group(p => p.Company || null);
+    const coR = co.filter(g => g.r > 0).sort((a, b) => b.r - a.r).slice(0, 10);
+    if (coR.length) out.push({ title: 'Where the referrals come from', sub: 'Referrals by company.', rows: coR.map(g => ({ label: g.k, value: g.r, text: String(g.r), small: `${g.n} messaged`, tip: `${g.k}: ${g.r} referrals from ${g.n} people` })) });
+    const coG = co.filter(g => g.n >= 3);
+    if (coG.length) out.push({ title: 'Green rate by company', sub: 'Companies with 3 or more people messaged.', max: 1, rows: rateRows(coG).slice(0, 12) });
+    // Outreach vs. job pipeline: do companies where you have contacts move further on the board?
+    const withJobs = co.map(g => ({ ...g, jobs: jobsAt(g.k) })).filter(g => g.jobs.length);
+    if (withJobs.length) out.push({ title: 'Outreach where you want to work', sub: 'Companies on your job board, by people you messaged there. Small text shows where those jobs sit on the board.', rows: withJobs.sort((a, b) => b.n - a.n).slice(0, 10).map(g => ({ label: g.k, value: g.n, text: String(g.n), small: `${g.g} green · ${g.r} ref · ${[...new Set(g.jobs.map(j => colName(j.col)))].join(', ')}`, tip: `${g.k}: ${g.n} people, ${g.jobs.length} jobs` })) });
+    const nud = [0, 1, 2, 3].map(k => { const l = s.L.filter(p => p.fs === k), g = l.filter(p => p.green || p.refs > 0).length; return { label: k === 0 ? 'No nudges' : k === 3 ? '3 nudges' : `${k} nudge${k > 1 ? 's' : ''}`, value: l.length ? g / l.length : 0, text: l.length ? pct(g, l.length) : '–', small: `${g} of ${l.length}` }; });
+    out.push({ title: 'Do nudges pay off?', sub: 'Share who turned green, by how many nudges they got.', max: 1, rows: nud });
+    if (s.d.length >= 3) {
+      const B = [['Same or next day', 0, 1], ['2–3 days', 2, 3], ['4–7 days', 4, 7], ['8–14 days', 8, 14], ['15+ days', 15, 1e9]];
+      out.push({ title: 'How fast they come around', sub: `Days from first message to green. ${s.d.length} people with both dates.`, rows: B.map(([l, a, b]) => { const c = s.d.filter(x => x >= a && x <= b).length; return { label: l, value: c, text: String(c), small: pct(c, s.d.length) }; }) });
+    } else out.push({ title: 'How fast they come around', sub: 'Needs a Date sent and a Connected date on at least 3 people.', rows: [] });
+    const bat = s.group(p => p.Batch || null);
+    if (bat.length) out.push({ title: 'Batch by batch', sub: 'Share who turned green, per campaign.', max: 1, rows: rateRows(bat) });
+    const top = [...s.L].sort((a, b) => b.score - a.score).slice(0, 10).filter(p => p.score > 0);
+    if (top.length) out.push({ title: 'Your most valuable people', sub: 'Value score out of 100: referrals, speed, calls, warmth, company tier.', max: 100, rows: top.map(p => ({ label: p.Name, value: p.score, text: String(p.score), small: p.Company || '', tip: `${p.Name}: ${p.refs} referrals, ${p.stage}` })) });
+    return { s, out };
+  }
+  function finding(s) {
+    const rel = s.group(p => p.Relation || null, 5).map(g => ({ ...g, rate: g.g / g.n })).sort((a, b) => b.rate - a.rate);
+    if (rel.length >= 2) {
+      const [b, w] = [rel[0], rel[rel.length - 1]];
+      if (w.rate > 0 && b.rate / w.rate >= 1.5) return `${b.k} turn green ${(b.rate / w.rate).toFixed(1).replace('.0', '')}× as often as ${w.k.toLowerCase()} outreach`;
+      if (w.rate === 0 && b.rate > 0) return `${b.k} turn green at ${pct(b.g, b.n)}. ${w.k} haven't yet`;
+    }
+    return `${pct(s.green, s.n)} of the people you message turn green`;
+  }
+  function bars(c) {
+    if (!c.rows.length) return `<p class="m">${esc(c.sub)}</p>`;
+    const max = c.max || Math.max(...c.rows.map(r => r.value), 1);
+    return `<div class="nx-bars">${c.rows.map((r, i) => `<div class="nx-b" title="${esc(r.tip || `${r.label}: ${r.text}`)}"><span class="nx-lab">${esc(r.label)}</span><span class="nx-trk"><i style="width:${Math.max(0.5, (100 * r.value) / max).toFixed(1)}%${c.max === 1 && i === 0 && c.rows.length > 1 && r.value > 0 ? ';background:var(--ac)' : ''}"></i></span><span class="nx-val"><b>${esc(r.text)}</b> ${r.small ? `<small class="m">${esc(r.small)}</small>` : ''}</span></div>`).join('')}</div>`;
+  }
+  const kpis = s => `<div class="kpi">${[[s.n, 'People messaged', '#1F4DB8'], [pct(s.green, s.n), `Turned green (${s.green})`, '#22A6C9'], [s.refs, 'Referrals in hand', '#D62839'], [s.referrers, 'People went to bat for you', '#3B6FE0'], [s.med === null ? '–' : s.med, s.med === null ? 'Median days to green (needs dates)' : 'Median days to green', '#7C8AA8']].map(x => `<div class="k" style="border-top:3px solid ${x[2]}"><div class="m">${esc(x[1])}</div><div class="n">${esc(x[0])}</div></div>`).join('')}</div>`;
+  function insights() {
+    const { s, out } = charts();
+    return `<main><div class="mh" style="margin:6px 0 14px"><h2 style="margin:0;max-width:820px">${esc(s.n ? finding(s) : 'Nothing to chart yet')}</h2><button class="p" onclick="NX.present(0)">Present</button></div>
+      ${kpis(s)}<div class="two">${out.map(c => `<div class="box"><b>${esc(c.title)}</b>${c.rows.length ? `<p class="m" style="margin:2px 0 10px">${esc(c.sub)}</p>` : ''}${bars(c)}</div>`).join('')}</div></main>`;
+  }
+  function present(i) {
+    if (!N.data) return;
+    const { s, out } = charts();
+    const slides = [{ head: finding(s), body: kpis(s) }, ...out.filter(c => c.rows.length).map(c => ({ head: c.title, sub: c.sub, body: bars(c) }))];
+    N.slide = Math.max(0, Math.min(i, slides.length - 1));
+    const sl = slides[N.slide];
+    let box = el('nx-present'); if (!box) { box = document.createElement('div'); box.id = 'nx-present'; box.className = 'nx-present'; document.body.appendChild(box); }
+    box.innerHTML = `<div class="nx-slide"><h1>${esc(sl.head)}</h1>${sl.sub ? `<p class="m" style="font-size:18px">${esc(sl.sub)}</p>` : ''}${sl.body}</div>
+      <div class="nx-foot"><span class="m">Outreach, as of ${esc(new Date().toLocaleDateString(undefined, { month: 'long', day: 'numeric', year: 'numeric' }))} · ${N.slide + 1} / ${slides.length}</span>
+      <span class="ra" style="margin:0"><button onclick="NX.present(${N.slide - 1})"${N.slide === 0 ? ' disabled' : ''}>Back</button><button class="p" onclick="NX.present(${N.slide + 1})"${N.slide === slides.length - 1 ? ' disabled' : ''}>Next</button><button onclick="window.print()">Save as PDF</button><button class="g" onclick="NX.endPresent()">Done</button></span></div>`;
+    box.hidden = false;
+  }
+  function endPresent() { const b = el('nx-present'); if (b) b.hidden = true; }
+  addEventListener('keydown', e => {
+    const b = el('nx-present'); if (!b || b.hidden) return;
+    if (e.key === 'ArrowRight' || e.key === ' ') { e.preventDefault(); present(N.slide + 1); }
+    else if (e.key === 'ArrowLeft') present(N.slide - 1);
+    else if (e.key === 'Escape') { e.stopImmediatePropagation(); endPresent(); }
+  }, true);
+
+  // ---------- History ----------
+  function history() {
+    if (!N.vers) { api().versions().then(v => { N.vers = v; if (view === 'nudge' && N.sub === 'history') refresh(); }); }
+    const ago = t => { const m = Math.round((Date.now() - t) / 60000); return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : `${Math.round(m / 60)} h ago`; };
+    const vs = N.vers || [];
+    return `<main><div class="two"><div class="box"><div class="mh"><b>Undo</b><span class="ra" style="margin:0"><button onclick="NX.undo()" ${N.undo.length ? '' : 'disabled'}>Undo last</button><button onclick="NX.redo()" ${N.redo.length ? '' : 'disabled'}>Redo</button></span></div>
+      <p class="m">Every change this page made this session, to the tracker or the job board. Ctrl/Cmd+Z works too while you're on Nudge. Changes you make in Excel are undone in Excel.</p>
+      ${N.undo.length ? [...N.undo].reverse().map(o => `<div class="nx-card"><div style="flex:1"><b>${esc(o.label)}</b><div class="m">${ago(o.at)} · ${o.job ? 'job board' : `${o.after.length} cell${o.after.length > 1 ? 's' : ''}`}</div></div></div>`).join('') : '<p class="m">No changes yet this session.</p>'}</div>
+      <div class="box"><div class="mh"><b>Saved versions</b><span class="ra" style="margin:0"><button onclick="NX.snapNow()">Save a version now</button><button onclick="desk.nx.folder()">Show folder</button></span></div>
+      <p class="m">A copy of the whole workbook is saved before edits, at most every 10 minutes, in a folder next to your tracker. Restoring saves the current file first, so it can be undone too.</p>
+      ${N.vers === null ? '<p class="m">Loading…</p>' : vs.length ? vs.slice(0, 60).map((v, i) => `<div class="nx-card"><div style="flex:1;min-width:0"><b>${esc(new Date(v.when).toLocaleString(undefined, { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }))}</b><div class="m">${esc(v.name)}</div></div><button onclick="NX.openVer(${i})">Open</button><button id="nx-rs${i}" onclick="NX.restore(${i})">Restore</button></div>`).join('') : '<p class="m">No saved versions yet. The first one appears the moment this page changes something.</p>'}
+      <p class="m" style="margin-top:12px">Tracker: ${esc(N.path)} <button class="g" onclick="NX.choose()">Use a different file…</button></p></div></div></main>`;
+  }
+  function restore(i) {
+    const v = (N.vers || [])[i], b = el('nx-rs' + i); if (!v || !b) return;
+    if (b.dataset.sure !== '1') { b.dataset.sure = '1'; b.textContent = 'Replace current file?'; b.classList.add('p'); return; }
+    queue(async () => {
+      const s = await api().stat(); N.locked = s && s.locked; if (!writable()) return;
+      N.writing = true; let ok; try { ok = await api().restore(v.name); } finally { N.writing = false; }
+      if (!ok) { toast("Couldn't restore that version."); return; }
+      N.undo = []; N.redo = []; N.vers = null;
+      await load(); toast(`Rolled back to ${new Date(v.when).toLocaleString()}. The file from just before is saved as a version too.`);
+    });
+  }
+
+  // ---------- job drawer: outreach at this company ----------
+  function jobBox(company) {
+    if (!api() || N.mode !== 'ready' || !company) return '';
+    const l = peopleAt(company);
+    if (!l.length) return `<div class="sub m" style="margin-bottom:14px">No outreach logged at ${esc(company)} in your tracker yet. <a href="#" onclick="closeM();NX.edit(0,{Company:${esc(JSON.stringify(String(company)))}});return false">Add someone there</a></div>`;
+    const g = l.filter(p => p.green || p.refs > 0).length, r = l.reduce((s, p) => s + p.refs, 0);
+    return `<div class="sub" style="margin-bottom:14px"><b>Outreach at ${esc(company)}:</b> ${l.length} ${l.length === 1 ? 'person' : 'people'} · ${g} green · ${r} referral${r === 1 ? '' : 's'}
+      <div style="margin-top:6px">${l.sort((a, b) => b.score - a.score).slice(0, 6).map(p => `<div><a href="#" onclick="closeM();NX.edit(${p.row});return false">${esc(p.Name)}</a> <span class="m">${esc(p.Role || '')}</span> <span class="nx-chip nx-${esc(p.stage.replace(' ', ''))}">${esc(p.stage)}</span>${p.status === 'Late' || p.status === 'Today' ? ` <span class="nx-chip nx-${esc(p.status)}">${esc(p.status === 'Late' ? p.overdue + 'd late' : 'Due today')}</span>` : ''}</div>`).join('')}</div>
+      <p style="margin:8px 0 0"><a href="#" onclick="NX.company(${esc(JSON.stringify(String(company)))});return false">See them in Nudge →</a></p></div>`;
+  }
+
+  window.rFollow = page;
+  window.NX = {
+    show, act, edit, saveEdit, undo, redo, present, endPresent, restore, pq,
+    job: jobAct, only: k => { N.show = k; render(); },
+    peopleCount: () => (N.data ? N.data.list.length : 0),
+    canUndo: () => N.undo.length > 0, canRedo: () => N.redo.length > 0,
+    due: () => { const d = due(); return d.late + d.today; },
+    jobBox,
+    tier: (row, t) => setTier(row, t),
+    pf: (k, v) => { N[k] = v; render(); },
+    more: s => { N.more[s] = true; render(); },
+    remind: toggleRemind,
+    reload: announce => load(!!announce),
+    lock: () => { if (!N.locked) return; N.ignoreLock = !N.ignoreLock; render(); toast(N.ignoreLock ? 'Editing anyway. Close Excel before it saves, or its copy wins.' : 'Back to read-only while Excel has it open.'); },
+    excel: () => api().open().then(ok => { if (!ok) toast("Couldn't open the file."); }),
+    jobs: row => { const p = byRow(row); if (!p) return; view = 'board'; q = String(p.Company).toLowerCase(); render(); },
+    company: co => { closeM(); view = 'nudge'; N.sub = 'people'; N.pq = co; render(); },
+    choose: async () => { const p = await api().pick(); if (p) { N.path = p; N.undo = []; N.redo = []; N.vers = null; N.mode = 'boot'; render(); await load(); poll(); reminders(); } },
+    use: async i => { const f = (N.found || [])[i]; if (f && await api().use(f.path)) { N.path = f.path; N.mode = 'boot'; render(); await load(); poll(); reminders(); } },
+    rescan: () => { N.found = null; render(); },
+    snapNow: async () => { await snapshot(true); N.vers = null; toast('Saved a version.'); render(); },
+    openVer: i => { const v = (N.vers || [])[i]; if (v) api().open(v.name); }
+  };
+  boot().catch(e => { N.mode = 'error'; N.err = e.message || String(e); });
+  if (!api()) reminders();
+})();

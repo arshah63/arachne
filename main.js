@@ -1,5 +1,5 @@
 // Arachne desktop shell: opens index.html and stores your data as a file in the app's data folder.
-const { app, BrowserWindow, ipcMain, shell, clipboard, Menu } = require('electron');
+const { app, BrowserWindow, ipcMain, shell, clipboard, Menu, dialog } = require('electron');
 const fs = require('fs'), path = require('path');
 
 const dir = app.getPath('userData');
@@ -92,6 +92,84 @@ ipcMain.handle('resume-open', async (e, f) => {
 ipcMain.on('resume-reveal', (e, f) => { const p = safeRes(f); if (p && fs.existsSync(p)) shell.showItemInFolder(p); });
 ipcMain.on('resumes-dir', () => { fs.mkdirSync(RES, { recursive: true }); shell.openPath(RES); });
 ipcMain.handle('clip', () => clipboard.readText());
+
+// ---- Follow-ups (Nudge): your Excel outreach tracker stays the master copy.
+// The page only ever touches the one .xlsx you picked and a "<name> versions" folder next to it.
+const NCFG = path.join(dir, 'followups.json');
+const nPath = () => { try { return JSON.parse(fs.readFileSync(NCFG, 'utf8')).path || null; } catch (e) { return null; } };
+const nSetPath = p => { fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(NCFG, JSON.stringify({ path: p })); };
+const nStem = p => path.basename(p).replace(/\.xlsx$/i, '');
+const nVdir = p => path.join(path.dirname(p), nStem(p) + ' versions');
+const nLocked = p => { try { const b = path.basename(p); return fs.readdirSync(path.dirname(p)).some(n => n.startsWith('~$') && (n.slice(2) === b || b.endsWith(n.slice(2)))); } catch (e) { return false; } };
+const nOk = p => typeof p === 'string' && /\.xlsx$/i.test(p) && fs.existsSync(p);
+const pad = n => String(n).padStart(2, '0');
+function nSnap(p) {
+  const d = new Date(), v = nVdir(p);
+  const name = `${nStem(p)} ${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}.${pad(d.getMinutes())}.${pad(d.getSeconds())}.xlsx`;
+  fs.mkdirSync(v, { recursive: true });
+  fs.copyFileSync(p, path.join(v, name));
+  const old = nVersions(p).slice(150); // keep the newest 150; older ones go to the Trash, not deleted
+  for (const o of old) shell.trashItem(path.join(v, o.name)).catch(() => {});
+  return name;
+}
+function nVersions(p) {
+  const re = /(\d{4})-(\d{2})-(\d{2}) (\d{2})\.(\d{2})\.(\d{2})\.xlsx$/;
+  let es = []; try { es = fs.readdirSync(nVdir(p)); } catch (e) { return []; }
+  return es.filter(n => re.test(n)).map(n => { const m = re.exec(n); return { name: n, when: new Date(+m[1], m[2] - 1, +m[3], +m[4], +m[5], +m[6]).getTime() }; }).sort((a, b) => b.when - a.when);
+}
+const nVer = (p, name) => (typeof name === 'string' && name === path.basename(name) && /\.xlsx$/i.test(name)) ? path.join(nVdir(p), name) : null;
+
+function nFind() { // look for Outreach_Tracker*.xlsx in OneDrive, Documents and Downloads
+  const home = app.getPath('home'), roots = [], found = [], want = /^Outreach_Tracker.*\.xlsx$/i;
+  const add = r => { if (r && fs.existsSync(r) && !roots.includes(r)) roots.push(r); };
+  add(process.env.OneDrive); add(process.env.OneDriveConsumer); add(process.env.OneDriveCommercial);
+  for (const base of [path.join(home, 'Library', 'CloudStorage'), home]) {
+    try { for (const n of fs.readdirSync(base)) if (/^OneDrive/i.test(n)) add(path.join(base, n)); } catch (e) {}
+  }
+  const walk = (d, depth, where) => {
+    let es; try { es = fs.readdirSync(d, { withFileTypes: true }); } catch (e) { return; }
+    for (const e of es) {
+      if (e.name.startsWith('.') || e.name.startsWith('~$')) continue;
+      const p = path.join(d, e.name);
+      if (e.isFile() && want.test(e.name)) found.push({ path: p, where });
+      else if (e.isDirectory() && depth < 2 && !/ versions$/i.test(e.name)) walk(p, depth + 1, where);
+    }
+  };
+  for (const r of roots) walk(r, 0, 'OneDrive');
+  for (const [n, w] of [['documents', 'Documents'], ['downloads', 'Downloads']]) { try { walk(app.getPath(n), 1, w); } catch (e) {} }
+  return found.filter((f, i) => found.findIndex(g => g.path === f.path) === i);
+}
+
+ipcMain.handle('nx-path', () => { const p = nPath(); return nOk(p) ? p : null; });
+ipcMain.handle('nx-find', () => nFind());
+ipcMain.handle('nx-use', (e, p) => { if (!nOk(p)) return false; nSetPath(p); return true; });
+ipcMain.handle('nx-pick', async () => {
+  const r = await dialog.showOpenDialog(win, { title: 'Pick your outreach tracker', properties: ['openFile'], filters: [{ name: 'Excel', extensions: ['xlsx'] }] });
+  if (r.canceled || !r.filePaths[0] || !nOk(r.filePaths[0])) return null;
+  nSetPath(r.filePaths[0]); return r.filePaths[0];
+});
+ipcMain.handle('nx-stat', () => { const p = nPath(); if (!nOk(p)) return null; return { path: p, mtime: fs.statSync(p).mtimeMs, locked: nLocked(p) }; });
+ipcMain.handle('nx-read', () => { const p = nPath(); if (!nOk(p)) return null; return { bytes: fs.readFileSync(p), mtime: fs.statSync(p).mtimeMs, locked: nLocked(p), path: p }; });
+ipcMain.handle('nx-write', (e, bytes) => {
+  const p = nPath(); if (!nOk(p) || !bytes || !bytes.length) return null;
+  const tmp = path.join(path.dirname(p), '.' + path.basename(p) + '.arachne-tmp');
+  fs.writeFileSync(tmp, Buffer.from(bytes));
+  fs.renameSync(tmp, p); // atomic replace so a crash can't leave half a workbook
+  return fs.statSync(p).mtimeMs;
+});
+ipcMain.handle('nx-snap', () => { const p = nPath(); return nOk(p) ? nSnap(p) : null; });
+ipcMain.handle('nx-versions', () => { const p = nPath(); return nOk(p) ? nVersions(p) : []; });
+ipcMain.handle('nx-restore', (e, name) => {
+  const p = nPath(), v = nOk(p) && nVer(p, name); if (!v || !fs.existsSync(v)) return false;
+  nSnap(p); // the current file becomes a version first, so a restore can be undone
+  fs.copyFileSync(v, p); return true;
+});
+ipcMain.handle('nx-open', async (e, name) => {
+  const p = nPath(); if (!nOk(p)) return false;
+  const t = name ? nVer(p, name) : p; if (!t || !fs.existsSync(t)) return false;
+  return (await shell.openPath(t)) === '';
+});
+ipcMain.on('nx-folder', () => { const p = nPath(); if (!nOk(p)) return; const v = nVdir(p); fs.mkdirSync(v, { recursive: true }); shell.openPath(v); });
 
 if (!app.requestSingleInstanceLock()) app.quit(); // two copies writing one file would clash
 app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });

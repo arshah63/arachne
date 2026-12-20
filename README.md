@@ -34,6 +34,18 @@ Your columns keep their names; the old default colors are refreshed to the new p
 - Old Google Drive links keep working. Use *Add a link instead*, or **Attach file…** on a link-only resume.
 - Files up to 25 MB; PDF, Word, RTF, TXT, ODT, Pages. Arachne never deletes resume files by itself.
 
+## Nudge (follow-ups and job nudges)
+The **Nudge** page is your daily to-do list for the whole search. The red badge in the sidebar counts what's late or due today.
+- **Today** mixes people and jobs in one list: people to nudge or check in with, saved jobs to apply to, applications to follow up on, and interviews to prep for. Filter with *Everything / People / Jobs*.
+  - Saved jobs come up a few days after you save them (Settings → *Apply nudge*, default 3), sooner if the deadline is close. **Applied ✓** moves the job to Applied.
+  - Applied jobs come up every *Follow-up reminder* days. **Followed up** resets the clock. **Later** snoozes for 3 days.
+- **People**, **What's working** (charts, plus **Present** and *Save as PDF*) and **History** work on your Excel outreach tracker.
+- **Your Excel file stays the master copy.** On first open Arachne looks for `Outreach_Tracker*.xlsx` in OneDrive, Documents and Downloads, or you pick it. It writes only the cells you log, keeps formulas everywhere else, and saves a copy of the workbook into `<name> versions/` next to it (at most every 10 minutes, newest 150 kept). Edits you make in Excel show up within a few seconds.
+- While Excel has the file open, Nudge is read-only (click the status chip to edit anyway).
+- **Ctrl/Cmd+Z** on the Nudge page undoes Nudge changes first, including changes to the Excel file. History → *Saved versions* rolls the whole file back.
+- Jobs and people are matched by company ("Apple" matches "Apple Inc."). A job's Overview shows who you've messaged there, and Nudge cards show how many jobs you're tracking at that company.
+- The outreach parts need the desktop app; in a browser the page shows job nudges only.
+
 ## Where your data lives
 Settings → **Open folder** takes you there. Default locations:
 - Windows: `%APPDATA%\Arachne\`
@@ -62,6 +74,7 @@ the app restores the newest good backup by itself.
 Replace `index.html` (or other files), run `npm run dist`, reinstall. Your data folder is untouched.
 
 ## Version notes
+- v2.2: Nudge page: daily list of people to follow up with and jobs to apply to or follow up on, reading and writing your Excel outreach tracker; outreach shown on each job; charts and presenting.
 - v2.1: resume files stored inside the app (drag and drop), default resume, new versions, attach to many jobs, resume picker in Add job.
 - v2.0: renamed to Arachne; new red/blue/white web theme, sidebar icons, flatter cards, "Your web" chart,
   new default stages (Saved, Applied, Screening, Interviewing, Offer, Closed) for fresh installs, automatic move of

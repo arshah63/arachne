@@ -208,7 +208,7 @@ const Tracker = (() => {
     ['kwc', 'Check in with a green', 21], ['kwr', 'Check in with a referrer', 30], ['win', '"This week"', 7],
     ['wref', 'Per referral', 20], ['wcap', 'Referral points cap', 40], ['wcon', 'Connected (green)', 10],
     ['w1', 'Connected within 1', 15], ['w3', 'Connected within 3', 10], ['w7', 'Connected within 7', 5],
-    ['wcall', 'Call or chat', 10], ['wwarm', 'Warm relation', 5],
+    ['wcall', 'Call or chat', 10], ['wwarm', 'Warm relation', 5], ['wheat', 'Per warmth point', 4],
     ['wt1', 'Works at a Tier 1', 10], ['wt2', 'Works at a Tier 2', 5], ['wt3', 'Works at a Tier 3', 0],
   ];
   function settings(grid) {
@@ -237,8 +237,18 @@ const Tracker = (() => {
   }
   const INPUTS = ['Name', 'Company', 'Role', 'Location', 'LinkedIn URL', 'Relation', 'Intro via', 'Batch', 'Date sent', 'Connected?', 'Connected date',
     'Nudge 1 sent?', 'Nudge 1 date', 'Nudge 2 sent?', 'Nudge 2 date', 'Nudge 3 sent?', 'Nudge 3 date', 'Referrals', 'First referral date',
-    'Call / chat held?', 'Call date', 'Last check-in', 'Pause follow-ups?', 'Notes', 'Connection message'];
-  const ALIASES = { 'Date sent': ['Date', 'Date Sent', 'Sent'], 'Connected?': ['Response', 'Responded', 'Replied', 'Connected'], 'Referrals': ['Referral', 'Referred'], 'Notes': ['Note'] };
+    'Call / chat held?', 'Call date', 'Last check-in', 'Pause follow-ups?', 'Notes', 'Connection message', 'Warmth', 'Reply speed'];
+  // Other names for the same columns, most specific first. Matching ignores case and extra spaces.
+  const ALIASES = {
+    'Date sent': ['Date Request Sent', 'Request Sent', 'Date Sent', 'Date Messaged', 'Date', 'Sent'],
+    'Connected?': ['Response', 'Responded', 'Replied', 'Connected'],
+    'Connected date': ['Date First Reply', 'First Reply', 'First Reply Date', 'Reply Date', 'Date Replied'],
+    'Referrals': ['Referral', 'Referred'],
+    'Warmth': ['Warmth Score', 'Warmth (1-5)', 'Warmth'],
+    'Reply speed': ['Reply Speed (days)', 'Reply Speed', 'Days to Reply'],
+    'Notes': ['Note'],
+  };
+  const norm = (h) => String(h).trim().toLowerCase().replace(/\s+/g, ' ');
   const yes = (v) => /^(y|yes|true|x|✓|✔|replied|responded|connected|accepted)$/i.test(String(v ?? '').trim()) || v === true;
   const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
   const ser = (y, m, d) => Math.round((Date.UTC(y, m, d) - EPOCH) / 864e5);
@@ -261,7 +271,9 @@ const Tracker = (() => {
     for (const [c, v] of head) if (typeof v === 'string') col[v.trim()] = c;
     // Simpler trackers use other names for the same things (e.g. Job_Tracker.xlsx's "Outreach tracker" sheet).
     const alias = {};
-    for (const [h, alts] of Object.entries(ALIASES)) if (!col[h]) { const a = alts.find((x) => col[x]); if (a) { col[h] = col[a]; alias[h] = a; } }
+    const byNorm = {}; for (const [h, c] of Object.entries(col)) byNorm[norm(h)] = [h, c];
+    for (const h of INPUTS) if (!col[h] && byNorm[norm(h)]) col[h] = byNorm[norm(h)][1];
+    for (const [h, alts] of Object.entries(ALIASES)) if (!col[h]) { const a = alts.find((x) => byNorm[norm(x)]); if (a) { col[h] = byNorm[norm(a)][1]; alias[h] = byNorm[norm(a)][0]; } }
     let maxCol = 0; for (const c of head.keys()) { let n = 0; for (const ch of c) n = n * 26 + (ch.charCodeAt(0) - 64); maxCol = Math.max(maxCol, n); }
     if (!col.Name) throw new Error('The Contacts tab needs a "Name" column in row 1.');
     const out = []; let lastRow = 1; let firstEmpty = null;
@@ -286,13 +298,16 @@ const Tracker = (() => {
     const refs = typeof p.Referrals === 'number' ? p.Referrals : refNum ? +refNum[0] : /^\s*y/i.test(String(p.Referrals ?? '')) || yes(p.Referrals) ? 1 : 0;
     const fs = (Y('Nudge 1 sent?') ? 1 : 0) + (Y('Nudge 2 sent?') ? 1 : 0) + (Y('Nudge 3 sent?') ? 1 : 0);
     const sent = n('Date sent'), cd = n('Connected date');
-    const dtc = sent && cd ? Math.max(0, cd - sent) : null;
+    // Replying is shown by a Yes in Response or by a first-reply date.
+    const replied = Y('Connected?') || cd > 0;
+    const dtc = sent && cd ? Math.max(0, cd - sent) : typeof p['Reply speed'] === 'number' ? Math.max(0, p['Reply speed']) : null;
+    const warmth = typeof p.Warmth === 'number' ? Math.max(0, Math.min(5, p.Warmth)) : (+String(p.Warmth ?? '').match(/\d+/)?.[0] || 0);
     const nbg = cd ? ['Nudge 1 date', 'Nudge 2 date', 'Nudge 3 date'].filter((h) => n(h) && n(h) <= cd).length : null;
     const last = Math.max(sent, cd, n('Nudge 1 date'), n('Nudge 2 date'), n('Nudge 3 date'), n('First referral date'), n('Call date'), n('Last check-in')) || null;
     let stage = 'Waiting';
     if (Y('Pause follow-ups?')) stage = 'Paused';
     else if (refs > 0) stage = 'Referrer';
-    else if (Y('Connected?')) stage = 'Replied';
+    else if (replied) stage = 'Replied';
     else if (fs >= 3) stage = 'Gone quiet';
     let next = null, action = '';
     if (stage === 'Waiting') {
@@ -308,12 +323,12 @@ const Tracker = (() => {
     const co = String(p.Company ?? '').trim();
     const tier = co ? T.map.get(co.toLowerCase()) || 'Unrated' : '';
     const rel = String(p.Relation ?? '');
-    let score = Math.min(S.wcap, refs * S.wref) + (Y('Connected?') ? S.wcon : 0)
+    let score = Math.min(S.wcap, refs * S.wref) + (replied ? S.wcon : 0) + warmth * S.wheat
       + (dtc === null ? 0 : dtc <= 1 ? S.w1 : dtc <= 3 ? S.w3 : dtc <= 7 ? S.w7 : 0)
       + (Y('Call / chat held?') ? S.wcall : 0)
       + (['Alumni', 'Warm intro', 'Met in person', 'Inbound'].includes(rel) ? S.wwarm : 0)
       + (tier === 'Tier 1' ? S.wt1 : tier === 'Tier 2' ? S.wt2 : tier === 'Tier 3' ? S.wt3 : 0);
-    return Object.assign(p, { green: Y('Connected?'), refs, fs, dtc, nbg, last, stage, next, action, status, tier, score, overdue: next !== null && next < today ? today - next : 0 });
+    return Object.assign(p, { green: replied, warmth, refs, fs, dtc, nbg, last, stage, next, action, status, tier, score, overdue: next !== null && next < today ? today - next : 0 });
   }
 
   return { todaySerial, toDate, settings, tiers, people, derive, INPUTS, DATES, yes, parseDate, colName: (n) => { let s = ''; while (n > 0) { const m = (n - 1) % 26; s = String.fromCharCode(65 + m) + s; n = Math.floor((n - 1) / 26); } return s; } };

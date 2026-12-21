@@ -333,21 +333,21 @@
   function filtered() {
     const qq = N.pq.trim().toLowerCase(), k = coKey(N.pq);
     const l = N.data.list.filter(p => (!N.pstage || p.stage === N.pstage) && (!qq || [p.Name, p.Company, p.Role, p.Notes, p.Relation, p.Batch].some(v => String(v ?? '').toLowerCase().includes(qq)) || (k && coKey(p.Company) === k)));
-    const cmp = { next: (a, b) => (a.next ?? 1e9) - (b.next ?? 1e9), score: (a, b) => b.score - a.score, name: (a, b) => String(a.Name).localeCompare(String(b.Name)), company: (a, b) => String(a.Company ?? '').localeCompare(String(b.Company ?? '')) }[N.psort];
+    const cmp = { next: (a, b) => (a.next ?? 1e9) - (b.next ?? 1e9), score: (a, b) => b.score - a.score, warmth: (a, b) => b.warmth - a.warmth || b.refs - a.refs, refs: (a, b) => b.refs - a.refs || b.score - a.score, name: (a, b) => String(a.Name).localeCompare(String(b.Name)), company: (a, b) => String(a.Company ?? '').localeCompare(String(b.Company ?? '')) }[N.psort];
     return l.sort(cmp);
   }
   function rows() {
     const l = filtered();
     const tierSel = p => p.Company && N.hasTiers ? `<select onclick="event.stopPropagation()" onchange="NX.tier(${p.row},this.value)" aria-label="Tier">${['', 'Tier 1', 'Tier 2', 'Tier 3'].map(t => `<option value="${t}"${(p.tier === t || (!t && p.tier === 'Unrated')) ? ' selected' : ''}>${t || 'Unrated'}</option>`).join('')}</select>` : '';
-    return { n: l.length, html: l.map(p => { const nj = p.Company ? jobsAt(p.Company).length : 0; return `<tr class="nx-row" onclick="NX.edit(${p.row})"><td><b>${esc(p.Name)}</b><br><span class="m">${esc(p.Role)}</span></td><td>${esc(p.Company)}${nj ? `<br><a href="#" class="m" onclick="event.stopPropagation();NX.jobs(${p.row});return false">💼 ${nj} job${nj > 1 ? 's' : ''}</a>` : ''}</td>${N.hasTiers ? `<td>${tierSel(p)}</td>` : ''}<td><span class="nx-chip nx-${esc(p.stage.replace(' ', ''))}">${esc(p.stage)}</span></td><td>${p.next ? `<span class="nx-chip nx-${esc(p.status.replace(' ', ''))}">${esc(p.status === 'Late' ? p.overdue + 'd late' : p.status === 'Today' ? 'Today' : fmt(p.next))}</span>` : ''}</td><td class="nx-num">${p.fs}</td><td class="nx-num">${p.refs || ''}</td><td class="nx-num">${p.score}</td></tr>`; }).join('') };
+    return { n: l.length, html: l.map(p => { const nj = p.Company ? jobsAt(p.Company).length : 0; return `<tr class="nx-row" onclick="NX.edit(${p.row})"><td><b>${esc(p.Name)}</b><br><span class="m">${esc(p.Role)}</span></td><td>${esc(p.Company)}${nj ? `<br><a href="#" class="m" onclick="event.stopPropagation();NX.jobs(${p.row});return false">💼 ${nj} job${nj > 1 ? 's' : ''}</a>` : ''}</td>${N.hasTiers ? `<td>${tierSel(p)}</td>` : ''}<td><span class="nx-chip nx-${esc(p.stage.replace(' ', ''))}">${esc(p.stage)}</span></td><td>${p.next ? `<span class="nx-chip nx-${esc(p.status.replace(' ', ''))}">${esc(p.status === 'Late' ? p.overdue + 'd late' : p.status === 'Today' ? 'Today' : fmt(p.next))}</span>` : ''}</td><td class="nx-num">${p.fs}</td><td class="nx-num">${p.warmth || ''}</td><td class="nx-num">${p.refs || ''}</td><td class="nx-num">${p.score}</td></tr>`; }).join('') };
   }
   function people() {
     const r = rows();
     return `<main><div class="bar" style="padding:8px 0 12px"><input id="nx-q" placeholder="🔍 Search name, company, notes" value="${esc(N.pq)}" oninput="NX.pq(this.value)" style="flex:1;max-width:340px">
       <select onchange="NX.pf('pstage',this.value)"><option value="">Every stage</option>${['Waiting', 'Replied', 'Referrer', 'Gone quiet', 'Paused'].map(s => `<option ${s === N.pstage ? 'selected' : ''}>${s}</option>`).join('')}</select>
-      <select onchange="NX.pf('psort',this.value)">${[['next', 'Next nudge'], ['score', 'Value score'], ['name', 'Name'], ['company', 'Company']].map(o => `<option value="${o[0]}" ${N.psort === o[0] ? 'selected' : ''}>Sort: ${o[1]}</option>`).join('')}</select>
+      <select onchange="NX.pf('psort',this.value)">${[['next', 'Next nudge'], ['refs', 'Referrals'], ['warmth', 'Warmth'], ['score', 'Value score'], ['name', 'Name'], ['company', 'Company']].map(o => `<option value="${o[0]}" ${N.psort === o[0] ? 'selected' : ''}>Sort: ${o[1]}</option>`).join('')}</select>
       <span class="m" id="nx-count">${r.n} of ${N.data.list.length}</span></div>
-      <div class="scr box" style="padding:6px 12px"><table width="100%" class="nx-t"><thead><tr><th>Name</th><th>Company</th>${N.hasTiers ? '<th>Tier</th>' : ''}<th>Stage</th><th>Next nudge</th><th class="nx-num">Nudges</th><th class="nx-num">Referrals</th><th class="nx-num">Value</th></tr></thead><tbody id="nx-body">${r.html}</tbody></table></div></main>`;
+      <div class="scr box" style="padding:6px 12px"><table width="100%" class="nx-t"><thead><tr><th>Name</th><th>Company</th>${N.hasTiers ? '<th>Tier</th>' : ''}<th>Stage</th><th>Next nudge</th><th class="nx-num">Nudges</th><th class="nx-num">Warmth</th><th class="nx-num">Referrals</th><th class="nx-num">Value</th></tr></thead><tbody id="nx-body">${r.html}</tbody></table></div></main>`;
   }
   function pq(v) { N.pq = v; const r = rows(); const b = el('nx-body'); if (b) b.innerHTML = r.html; const c = el('nx-count'); if (c) c.textContent = `${r.n} of ${N.data.list.length}`; }
 
@@ -360,9 +360,10 @@
     if (!N.data) return;
     const p = row ? byRow(row) : null, isNew = !p, r = isNew ? N.data.firstEmpty : p.row;
     const v = h => (isNew ? (pre && pre[h] !== undefined ? pre[h] : h === 'Date sent' ? tday() : null) : p[h]);
-    const text = (h, type = 'text') => `<div><label>${esc(h)}</label><input id="${fid(h)}" type="${type}" value="${esc(v(h) ?? '')}"></div>`;
-    const date = h => `<div><label>${esc(h)}</label><input id="${fid(h)}" type="date" value="${serToISO(v(h))}"></div>`;
-    const flag = h => `<div><label>&nbsp;</label><label class="nx-yn"><input id="${fid(h)}" type="checkbox"${T_.yes(v(h)) ? ' checked' : ''}> ${esc(h.replace('?', ''))}</label></div>`;
+    const lab = h => esc(N.data.alias[h] || h);
+    const text = (h, type = 'text') => `<div><label>${lab(h)}</label><input id="${fid(h)}" type="${type}" value="${esc(v(h) ?? '')}"></div>`;
+    const date = h => `<div><label>${lab(h)}</label><input id="${fid(h)}" type="date" value="${serToISO(v(h))}"></div>`;
+    const flag = h => `<div><label>&nbsp;</label><label class="nx-yn"><input id="${fid(h)}" type="checkbox"${T_.yes(v(h)) ? ' checked' : ''}> ${lab(h).replace('?', '')}</label></div>`;
     const opts = (h, list) => `<div><label>${esc(h)}</label><select id="${fid(h)}"><option value=""></option>${[...new Set([...list, v(h)].filter(Boolean))].map(o => `<option${o === v(h) ? ' selected' : ''}>${esc(o)}</option>`).join('')}</select></div>`;
     const tier = !isNew && p.Company ? p.tier : '';
     const nj = !isNew && p.Company ? jobsAt(p.Company) : [];
@@ -376,7 +377,7 @@
         ${opts('Relation', N.lists.rel)}${text('Intro via')}${opts('Batch', N.lists.batch)}${date('Date sent')}
         ${flag('Connected?')}${date('Connected date')}
         ${flag('Nudge 1 sent?')}${date('Nudge 1 date')}${flag('Nudge 2 sent?')}${date('Nudge 2 date')}${flag('Nudge 3 sent?')}${date('Nudge 3 date')}
-        <div><label>Referrals</label><input id="nf-Referrals" type="number" min="0" step="1" value="${isNew ? esc(v('Referrals') ?? '') : p.refs || ''}"></div>${date('First referral date')}
+        <div><label>Warmth (1–5)</label><input id="nf-Warmth" type="number" min="0" max="5" step="1" value="${isNew ? '' : p.warmth || ''}"></div><div><label>${lab('Referrals')}</label><input id="nf-Referrals" type="number" min="0" step="1" value="${isNew ? esc(v('Referrals') ?? '') : p.refs || ''}"></div>${date('First referral date')}
         ${flag('Call / chat held?')}${date('Call date')}${date('Last check-in')}${flag('Pause follow-ups?')}
       </div>
       <label class="lb" style="margin-top:12px">Notes</label><textarea id="nf-Notes">${esc(v('Notes') ?? '')}</textarea>
@@ -396,6 +397,7 @@
       for (const h of T_.DATES) put(h, isoToSer(val(h).value));
       for (const [h, d] of Object.entries(FLAGS)) { const on = val(h).checked; if (on !== T_.yes(cur0(h))) put(h, on ? 'Y' : null); if (on && d && !val(d).value && !cur0(d)) put(d, tday()); }
       const rv = val('Referrals').value, rn = rv === '' ? null : Math.max(0, Math.round(+rv)); if (rn !== (isNew ? null : p.refs || null)) put('Referrals', rn);
+      const wv = val('Warmth').value, wn = wv === '' ? null : Math.max(0, Math.min(5, Math.round(+wv))); if (wn !== (isNew ? null : p.warmth || null)) put('Warmth', wn);
       if (rn > 0 && !val('First referral date').value && !cur0('First referral date')) put('First referral date', tday());
     } catch (e) { toast(e.message); return; }
     const co = val('Company').value.trim(), nt = el('nf-tier').value, oldTier = co ? N.T.map.get(co.toLowerCase()) || '' : '';
@@ -428,13 +430,20 @@
     if (coG.length) who.push({ ...rate('By company', 'Companies where you messaged 3 or more people.', coG), rows: rateRows(coG).slice(0, 10) });
     const tier = s.group(p => p.tier || null);
     if (N.hasTiers && tier.length && !tier.every(g => g.k === 'Unrated')) who.push(rate('By company tier', 'Share who replied, by the tier you gave their company.', tier));
+    const med = a => { a = [...a].sort((x, y) => x - y); return a.length % 2 ? a[(a.length - 1) / 2] : (a[a.length / 2 - 1] + a[a.length / 2]) / 2; };
+    const sp = new Map(); for (const p of s.L) if (p.dtc !== null && p.Relation) { if (!sp.has(p.Relation)) sp.set(p.Relation, []); sp.get(p.Relation).push(p.dtc); }
+    const spd = [...sp].map(([k, a]) => ({ k, a, m: med(a) })).sort((x, y) => (y.a.length >= 2) - (x.a.length >= 2) || x.m - y.m);
+    if (spd.length) who.push({ title: 'Who replies fastest', sub: 'Median days from your request to their first reply, by relation.', low: true, rows: spd.map(g => ({ label: g.k, value: g.m, text: `${+g.m.toFixed(1)}d`, small: `${g.a.length} ${g.a.length === 1 ? 'reply' : 'replies'}`, thin: g.a.length < 2, tip: `${g.k}: median ${+g.m.toFixed(1)} days over ${g.a.length} replies` })) });
     // Where referrals come from
     const ref = [];
+    const wl = [5, 4, 3, 2, 1].map(w => { const l = s.L.filter(p => p.warmth === w); return { w, n: l.length, r: l.reduce((t, p) => t + p.refs, 0), names: l.map(p => String(p.Name).split(' ')[0]) }; }).filter(x => x.n);
+    if (wl.length) ref.push({ title: 'Do warmer contacts refer more?', sub: 'Referrals per person, by the warmth score you gave them.', rows: wl.map(x => ({ label: `Warmth ${x.w}`, value: x.r / x.n, text: (x.r / x.n).toFixed(1).replace('.0', ''), small: `${x.n} ${x.n === 1 ? 'person' : 'people'} · ${x.r} referral${x.r === 1 ? '' : 's'}`, thin: x.n < 2, tip: `Warmth ${x.w}: ${x.names.join(', ')}` })) });
+    else unlock.push('Add a Warmth Score (1–5) for people you talk with often to see whether warmth turns into referrals.');
     const coR = co.filter(g => g.r > 0).sort((a, b) => b.r - a.r).slice(0, 10);
     if (coR.length) ref.push({ title: 'Referrals by company', sub: 'Where people went to bat for you.', rows: coR.map(g => ({ label: g.k, value: g.r, text: String(g.r), small: `${plural(g.n, 'person')} messaged`.replace('persons', 'people'), tip: `${g.k}: ${g.r} referrals from ${g.n} people` })) });
     else unlock.push('Type a number in Referral when someone refers you to see where referrals come from.');
     const top = [...s.L].filter(p => p.score > 0 || p.refs > 0).sort((a, b) => b.refs - a.refs || b.score - a.score).slice(0, 8);
-    if (top.length) ref.push({ title: 'Your most valuable people', sub: 'Ranked by referrals given, then value score (reply speed, calls, warmth).', leader: top });
+    if (top.length) ref.push({ title: 'Your most valuable people', sub: 'Ranked by referrals given, then value score (warmth, reply speed, calls). Dots show warmth.', leader: top });
     const withJobs = co.map(g => ({ ...g, jobs: jobsAt(g.k) })).filter(g => g.jobs.length);
     if (withJobs.length) ref.push({ title: 'Outreach where you want to work', sub: 'Companies on your job board, by people you messaged there.', rows: withJobs.sort((a, b) => b.n - a.n).slice(0, 10).map(g => ({ label: g.k, value: g.n, text: String(g.n), small: `${g.g} replied · ${plural(g.r, 'referral')} · ${[...new Set(g.jobs.map(j => colName(j.col)))].join(', ')}`, tip: `${g.k}: ${g.n} people, ${g.jobs.length} jobs` })) });
     // Effort and timing
@@ -445,7 +454,7 @@
     if (s.d.length >= 3) {
       const B = [['Same or next day', 0, 1], ['2–3 days', 2, 3], ['4–7 days', 4, 7], ['8–14 days', 8, 14], ['15+ days', 15, 1e9]];
       eff.push({ title: 'How fast they reply', sub: `Days from first message to a reply, for ${s.d.length} people with both dates.`, keep: true, rows: B.map(([l, a, b]) => { const c = s.d.filter(x => x >= a && x <= b).length; return { label: l, value: c, text: String(c), small: pct(c, s.d.length) }; }) });
-    } else unlock.push(`Add a Date sent and a Connected date for at least 3 people to see how fast they reply (${s.d.length} so far).`);
+    } else unlock.push(`Add a ${N.data.alias['Date sent'] || 'Date sent'} and a ${N.data.alias['Connected date'] || 'first-reply date'} for at least 3 people to see how fast they reply (${s.d.length} so far).`);
     const bat = s.group(p => p.Batch || null);
     if (bat.length) eff.push(rate('Batch by batch', 'Share who replied, per campaign.', bat)); else if (N.data.col.Batch) unlock.push('Tag people with a Batch to compare campaigns.');
     const sections = [['Who replies', who], ['Where referrals come from', ref], ['Effort and timing', eff]].filter(x => x[1].length).map(([title, list]) => ({ title, list }));
@@ -463,13 +472,13 @@
   function bars(c) {
     const rows = c.rows; if (!rows.length) return '';
     const max = c.max || Math.max(...rows.map(r => r.value), 1);
-    const solid = rows.filter(r => !r.thin), best = solid.length > 1 ? Math.max(...solid.map(r => r.value)) : null;
+    const solid = rows.filter(r => !r.thin), best = solid.length > 1 ? (c.low ? Math.min(...solid.map(r => r.value)) : Math.max(...solid.map(r => r.value))) : null;
     const avg = c.rate && c.avg ? `<span class="nx-avg" style="left:${(100 * c.avg).toFixed(1)}%"></span>` : '';
-    return `<div class="nx-bars">${rows.map(r => `<div class="nx-b${r.thin ? ' thin' : ''}" title="${esc(r.tip || `${r.label}: ${r.text}`)}"><span class="nx-lab"><span>${esc(r.label)}</span>${r.small ? `<small class="m">${esc(r.small)}</small>` : ''}</span><span class="nx-trk"><i class="${best !== null && best > 0 && !r.thin && r.value === best ? 'best' : ''}" style="width:${Math.max(0.5, (100 * r.value) / max).toFixed(1)}%"></i>${avg}</span><span class="nx-val">${esc(r.text)}</span></div>`).join('')}</div>
+    return `<div class="nx-bars">${rows.map(r => `<div class="nx-b${r.thin ? ' thin' : ''}" title="${esc(r.tip || `${r.label}: ${r.text}`)}"><span class="nx-lab"><span>${esc(r.label)}</span>${r.small ? `<small class="m">${esc(r.small)}</small>` : ''}</span><span class="nx-trk"><i class="${best !== null && (best > 0 || c.low) && !r.thin && r.value === best ? 'best' : ''}" style="width:${Math.max(0.5, (100 * r.value) / max).toFixed(1)}%"></i>${avg}</span><span class="nx-val">${esc(r.text)}</span></div>`).join('')}</div>
       ${avg ? `<div class="nx-legend"><span class="nx-dash"></span>Your average, ${pct(Math.round(c.avg * 1000), 1000)}${rows.some(r => r.thin) ? ' · faded rows have fewer than 3 people' : ''}</div>` : ''}`;
   }
   function leader(c) {
-    return `<ol class="nx-lead">${c.leader.map((p, i) => `<li onclick="NX.edit(${p.row})" title="Open ${esc(p.Name)}"><span class="nx-rank">${i + 1}</span><span class="av nx-av${i === 0 ? ' top' : ''}">${esc(String(p.Name || '?').trim()[0].toUpperCase())}</span><span class="nx-who"><b>${esc(p.Name)}</b><small class="m">${esc([p.Role, p.Company].filter(Boolean).join(' · '))}</small></span><span class="nx-chip nx-${esc(p.stage.replace(' ', ''))}">${esc(p.stage)}</span><span class="nx-refs">${p.refs ? `<b>${p.refs}</b> referral${p.refs > 1 ? 's' : ''}` : ''}</span><span class="nx-score"><b>${p.score}</b><small class="m">value</small></span></li>`).join('')}</ol>`;
+    return `<ol class="nx-lead">${c.leader.map((p, i) => `<li onclick="NX.edit(${p.row})" title="Open ${esc(p.Name)}"><span class="nx-rank">${i + 1}</span><span class="av nx-av${i === 0 ? ' top' : ''}">${esc(String(p.Name || '?').trim()[0].toUpperCase())}</span><span class="nx-who"><b>${esc(p.Name)}</b><small class="m">${esc([p.Role, p.Company].filter(Boolean).join(' · '))}</small></span><span class="nx-chip nx-${esc(p.stage.replace(' ', ''))}">${esc(p.stage)}</span><span class="nx-refs">${p.refs ? `<b>${p.refs}</b> referral${p.refs > 1 ? 's' : ''}` : ''}${p.warmth ? `<i class="nx-heat" title="Warmth ${p.warmth} of 5">${'●'.repeat(p.warmth)}<span>${'●'.repeat(5 - p.warmth)}</span></i>` : ''}</span><span class="nx-score"><b>${p.score}</b><small class="m">value</small></span></li>`).join('')}</ol>`;
   }
   const card = (c, big) => `<section class="nx-cc${big ? ' big' : ''}"><header><h3>${esc(c.title)}</h3><p class="m">${esc(c.sub)}</p></header>${c.leader ? leader(c) : bars(c)}</section>`;
   function hero(s, f) {

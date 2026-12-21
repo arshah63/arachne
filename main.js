@@ -95,31 +95,81 @@ ipcMain.handle('clip', () => clipboard.readText());
 
 // ---- Read a job posting from its link: load it in a hidden, sandboxed window (so pages built with
 // JavaScript render), then hand back the title, visible text and any schema.org JobPosting data.
+// Sessions persist in their own partition, so a site you sign in to once (LinkedIn, a company portal) stays signed in.
 const sleep = ms => new Promise(r => setTimeout(r, ms));
-async function readUrl(url) {
-  let u; try { u = new URL(String(url)); } catch (e) { return { error: 'That link does not look like a web address.' }; }
-  if (!/^https?:$/.test(u.protocol)) return { error: 'Only http and https links can be read.' };
-  const w = new BrowserWindow({ show: false, width: 1280, height: 900, webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, partition: 'arachne-read', backgroundThrottling: false } });
+const READ_PART = 'persist:arachne-read';
+const readerPrefs = { sandbox: true, contextIsolation: true, nodeIntegration: false, partition: READ_PART, backgroundThrottling: false };
+function prepReader(w) {
   w.webContents.setAudioMuted(true);
   w.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   w.webContents.session.on('will-download', (e, item) => item.cancel());
-  const ua = w.webContents.getUserAgent().replace(/\s*(Electron|arachne)\/\S+/gi, '');
-  const grab = () => w.webContents.executeJavaScript(`(() => {
-    const ld = [...document.querySelectorAll('script[type="application/ld+json"]')].map(s => s.textContent).slice(0, 20);
-    const og = n => (document.querySelector('meta[property="og:' + n + '"],meta[name="og:' + n + '"]') || {}).content || '';
-    return { title: document.title || og('title'), site: og('site_name'), text: (document.body ? document.body.innerText : '').slice(0, 60000), ld, url: location.href };
-  })()`, true);
+  return w.webContents.getUserAgent().replace(/\s*(Electron|arachne)\/\S+/gi, '');
+}
+// Some sites hide the posting behind sign-in or render it slowly but publish it at a public address.
+function readTarget(href) {
+  const u = new URL(href);
+  if (/(^|\.)linkedin\.com$/i.test(u.hostname)) { // LinkedIn's public job page needs no sign-in
+    const id = u.searchParams.get('currentJobId') || (u.pathname.match(/\/jobs\/view\/(?:[^/]*?-)?(\d{6,})/) || [])[1];
+    if (id) return { href: `https://www.linkedin.com/jobs-guest/jobs/api/jobPosting/${id}`, kind: 'linkedin', orig: href };
+  }
+  return { href, kind: '', orig: href };
+}
+const GRAB = `(async () => {
+  const q = s => document.querySelector(s), txt = s => (q(s) || {}).innerText || '';
+  const ld = [...document.querySelectorAll('script[type="application/ld+json"]')].map(s => s.textContent).slice(0, 20);
+  const og = n => (q('meta[property="og:' + n + '"],meta[name="og:' + n + '"]') || {}).content || '';
+  const out = { title: document.title || og('title'), site: og('site_name'), text: (document.body ? document.body.innerText : '').slice(0, 60000), ld, url: location.href,
+    pw: !!q('input[type=password]'), hint: null };
+  // LinkedIn public job page
+  if (q('.top-card-layout__title, .topcard__title')) out.hint = { title: txt('.top-card-layout__title, .topcard__title'), company: txt('.topcard__org-name-link, .topcard__flavor'),
+    location: txt('.topcard__flavor--bullet'), desc: txt('.show-more-less-html__markup, .description__text'), type: [...document.querySelectorAll('.description__job-criteria-item')].filter(li => /employment|seniority/i.test(li.innerText)).map(li => ((li.querySelector('span') || li).innerText || '').replace(/^(employment type|seniority level)\\s*/i, '').trim()).filter(Boolean).join(' · ') };
+  // Eightfold career sites (…/careers?pid=…, …/careers/job/…): ask the site's own job API from inside the page
+  const pid = new URLSearchParams(location.search).get('pid') || (location.pathname.match(/\\/careers\\/job\\/(\\d+)/) || [])[1];
+  if (pid && /eightfold/i.test(document.documentElement.innerHTML.slice(0, 400000))) {
+    const html = document.documentElement.innerHTML, dm = new URLSearchParams(location.search).get('domain') || (html.match(/"domain"\\s*:\\s*"([^"]+)"/) || [])[1] || location.hostname.replace(/^(careers|jobs|apply)\\./, '');
+    try {
+      const r = await fetch('/api/apply/v2/jobs/' + pid + '?domain=' + encodeURIComponent(dm), { credentials: 'include' });
+      if (r.ok) { const j = await r.json(); out.hint = { title: j.name || j.posting_name || '', company: j.display_company || j.company || '', location: [].concat(j.locations || j.location || []).slice(0, 3).join(' / '),
+        descHtml: j.job_description || j.description || '', type: j.type || '', posted: j.t_create ? new Date(j.t_create * 1000).toISOString().slice(0, 10) : '' }; }
+    } catch (e) {}
+  }
+  return out;
+})()`;
+const looksLikeLogin = r => !r.hint && !r.ld.some(x => /JobPosting/.test(x)) && r.text.length < 2500 && (r.pw || /sign ?in|log ?in|authwall|login|checkpoint/i.test(r.title + ' ' + r.url));
+async function readUrl(url) {
+  let u; try { u = new URL(String(url)); } catch (e) { return { error: 'That link does not look like a web address.' }; }
+  if (!/^https?:$/.test(u.protocol)) return { error: 'Only http and https links can be read.' };
+  const t = readTarget(u.href);
+  const w = new BrowserWindow({ show: false, width: 1280, height: 900, webPreferences: readerPrefs });
+  const ua = prepReader(w);
+  const grab = () => w.webContents.executeJavaScript(GRAB, true);
   try {
-    await Promise.race([w.loadURL(u.href, { userAgent: ua }), sleep(25000).then(() => { throw new Error('The page took too long to load.'); })]);
+    await Promise.race([w.loadURL(t.href, { userAgent: ua }), sleep(30000).then(() => { throw new Error('The page took too long to load.'); })]);
     let r = await grab();
-    for (let i = 0; i < 8 && r.text.length < 1500 && !r.ld.some(x => /JobPosting/.test(x)); i++) { await sleep(750); r = await grab(); } // let app-style pages finish rendering
+    // App-style pages (Eightfold, Workday…) fill in after load: wait up to ~15 s for the posting to appear.
+    for (let i = 0; i < 20 && !r.hint && r.text.length < 1500 && !r.ld.some(x => /JobPosting/.test(x)); i++) { await sleep(750); r = await grab(); }
+    if (looksLikeLogin(r)) return { needsLogin: true, url: u.href, host: u.hostname };
+    r.url = t.orig;
     return r;
   } catch (e) {
     const m = String(e && e.message || '');
     return { error: /ERR_|net::/.test(m) ? "Couldn't open that link. Check it, or your internet connection." : m || "Couldn't open the page." };
   } finally { if (!w.isDestroyed()) w.destroy(); }
 }
+// A site that insists on sign-in: show the page in a normal window, let the person sign in, then read it once they close the window.
+function signInThenRead(url) {
+  return new Promise(resolve => {
+    let u; try { u = new URL(String(url)); } catch (e) { return resolve({ error: 'That link does not look like a web address.' }); }
+    const w = new BrowserWindow({ width: 1100, height: 820, parent: win, title: 'Sign in, then close this window', webPreferences: readerPrefs });
+    const ua = prepReader(w);
+    w.setMenuBarVisibility(false);
+    w.on('page-title-updated', e => { e.preventDefault(); });
+    w.loadURL(u.href, { userAgent: ua }).catch(() => {});
+    w.on('closed', async () => resolve(await readUrl(u.href)));
+  });
+}
 ipcMain.handle('read-url', (e, url) => readUrl(url));
+ipcMain.handle('read-url-signin', (e, url) => signInThenRead(url));
 
 // ---- Follow-ups (Nudge): your Excel outreach tracker stays the master copy.
 // The page only ever touches the one .xlsx you picked and a "<name> versions" folder next to it.

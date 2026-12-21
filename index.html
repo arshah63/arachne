@@ -345,10 +345,13 @@ function ldFields(jp){if(!jp)return{};const o={},str=v=>typeof v=='string'?v:v&&
 function pasteDesc(ta){setTimeout(()=>{const t=ta.value.trim(),l=$('#a_link');if(l&&/^https?:\/\/\S+$/.test(t)){l.value=t;ta.value='';readLink()}},0)}
 async function readLink(){const L=$('#a_link'),m=$('#scanmsg'),btn=$('#a_read');if(!L)return;const u=normUrl(L.value);if(!u)return;if(!isUrl(u)){m.textContent='That does not look like a link. It should start with https://';return}
  if(btn)btn.disabled=true;m.innerHTML='⏳ Opening the posting and reading it… (a few seconds)';
- let r;try{r=await desk.readUrl(u)}catch(e){r={error:e.message}}if(btn)btn.disabled=false;if(!$('#a_link'))return;
+ let r;try{r=await desk.readUrl(u)}catch(e){r={error:e.message}}
+ if(r&&r.needsLogin&&$('#a_link')){m.innerHTML='🔐 <b>'+esc(r.host)+'</b> wants you to sign in first. Sign in in the window that just opened, then close it. Arachne reads the posting right after, and stays signed in next time.';try{r=await desk.readUrlSignIn(u)}catch(e){r={error:e.message}}
+  if(r&&r.needsLogin)r={error:'Still not signed in to '+r.host+'.'}}
+ if(btn)btn.disabled=false;if(!$('#a_link'))return;
  if(!r||r.error){m.innerHTML='⚠ '+esc((r&&r.error)||'Could not read that page.')+' Copy the posting text into the box below instead.';return}
- const ld=ldFields(jobLD(r.ld)),text=ld.desc&&ld.desc.length>=300?ld.desc:(r.text||'').length>=(ld.desc||'').length?r.text:ld.desc; // the site's own job description is cleaner than the whole page
- if(/sign ?in|log ?in|join now|authwall/i.test(r.title||'')&&!ld.title&&text.length<1500){m.innerHTML='⚠ That site wants you to sign in before it shows the posting. Open it in your browser and copy the text into the box below.';return}
+ const ld=ldFields(jobLD(r.ld)),hn=r.hint||{};hn.desc=hn.desc||(hn.descHtml?h2t(hn.descHtml):'');for(const k of['title','company','location','type','posted','desc'])if(!ld[k]&&hn[k])ld[k]=String(hn[k]).trim();
+ const text=ld.desc&&ld.desc.length>=300?ld.desc:(r.text||'').length>=(ld.desc||'').length?r.text:ld.desc; // the site's own job description is cleaner than the whole page
  $('#a_desc').value=text.slice(0,20000);const o=scan(text,r.title||'',u);for(const k in ld)if(ld[k]&&k!='desc')o[k]=ld[k];o.url=u;fill(o);const e=$('#a_url');if(e)e.value=u;
  m.innerHTML=m.innerHTML.replace('✅','✅ Read the posting'+(ld.title?' (with the site\'s own job data)':'')+'.')}
 function doScan(){const t=$('#a_desc').value;if(!t.trim())return alert('Paste a job description first.');let u=normUrl($('#a_url').value);if(!u){const m=t.match(/https?:\/\/[^\s)>\]]+(?:jobs?|careers?|apply|positions?|openings?|requisition|view)[^\s)>\]]*/i);if(m)u=m[0].replace(/[.,;]+$/,'')}fill(scan(t,'',u));if($('#a_url')&&u)$('#a_url').value=u}

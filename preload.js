@@ -12,6 +12,7 @@ contextBridge.exposeInMainWorld('desk', {
   resumeReveal: f => ipcRenderer.send('resume-reveal', f),
   resumesDir: () => ipcRenderer.send('resumes-dir'),
   readUrl: url => ipcRenderer.invoke('read-url', url),
+  readUrlSignIn: url => ipcRenderer.invoke('read-url-signin', url),
   // Follow-ups: the Excel outreach tracker (main process holds the path; the page never names files)
   nx: {
     path: () => ipcRenderer.invoke('nx-path'),

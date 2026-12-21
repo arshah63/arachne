@@ -57,6 +57,7 @@
       if (sg) for (const [row, m] of sg) if (row >= 4) { if (typeof m.get('D') === 'string') lists.rel.push(m.get('D')); if (typeof m.get('E') === 'string') lists.batch.push(m.get('E')); }
       Object.assign(N, { mode: 'ready', sheet, hasTiers, newCols: {}, path: r.path, mtime: r.mtime, locked: r.locked, S: S2, T, data, lists, lastSync: Date.now(), err: '' });
       if (!N.locked) N.ignoreLock = false;
+      await guard(book);
       refresh();
       if (announce && view === 'nudge') toast('Picked up the latest from the file.');
     } catch (e) {
@@ -85,6 +86,61 @@
   }
   addEventListener('focus', () => { if (N.path && !N.writing) api().stat().then(s => { if (s && s.mtime !== N.mtime) load(true); }).catch(() => {}); });
 
+  // ---------- keep recent edits from being saved over ----------
+  // When Excel (or OneDrive) saves its own open copy, it can write over what Arachne just changed, and the
+  // person pops back into Today. Recent edits are remembered for a day and put back if they vanish.
+  const KEEP_MS = 24 * 3600e3;
+  const keepKey = () => 'arachne.nudge.keep:' + (N.path || '');
+  const keepGet = () => { try { return JSON.parse(localStorage.getItem(keepKey()) || '[]').filter(k => Date.now() - k.at < KEEP_MS); } catch (e) { return []; } };
+  const keepSet = l => { try { localStorage.setItem(keepKey(), JSON.stringify(l.slice(-200))); } catch (e) {} };
+  function keepAdd(label, edits, book) {
+    const nameCol = N.data && N.data.col.Name;
+    const l = keepGet();
+    for (const e of edits) {
+      const row = +String(e.ref).replace(/^[A-Z]+/, '');
+      const name = e.sheet === N.sheet && nameCol && row > 1 ? String((N.data.list.find(p => p.row === row) || {}).Name || '') : '';
+      const i = l.findIndex(k => k.sheet === e.sheet && k.ref === e.ref); if (i >= 0) l.splice(i, 1);
+      l.push({ label, sheet: e.sheet, ref: e.ref, value: e.value, date: !!e.date, name, at: Date.now() });
+    }
+    keepSet(l);
+  }
+  const keepDrop = edits => keepSet(keepGet().filter(k => !edits.some(e => e.sheet === k.sheet && e.ref === k.ref)));
+  async function guard(book) {
+    const l = keepGet(); if (!l.length) return;
+    const nameCol = N.data.col.Name, lost = [], ok = [];
+    for (const k of l) {
+      const row = +String(k.ref).replace(/^[A-Z]+/, '');
+      if (k.name && nameCol && String(await X.getValue(book, k.sheet, nameCol + row) ?? '') !== k.name) continue; // rows moved in Excel; let it go
+      (same(await X.getValue(book, k.sheet, k.ref), k.value) ? ok : lost).push(k);
+    }
+    keepSet([...ok, ...lost]);
+    N.lost = lost;
+    if (!lost.length) return;
+    // Until it's written back, show the file as if the change were there, so Today doesn't bring people back.
+    const mine = lost.filter(k => k.sheet === N.sheet);
+    if (mine.length) {
+      const g = await X.grid(book, N.sheet);
+      for (const k of mine) { const m = /^([A-Z]+)(\d+)$/.exec(k.ref); if (!m) continue; if (!g.has(+m[2])) g.set(+m[2], new Map()); g.get(+m[2]).set(m[1], k.value); }
+      N.data = T_.people(g, N.S, N.T);
+    }
+    if (N.restoring) return;
+    if (N.locked && !N.ignoreLock) return; // banner asks them to close Excel; we put it back once it's closed
+    N.restoring = true;
+    setTimeout(() => queue(async () => {
+      try {
+        const b = await fresh(); if (N.locked && !N.ignoreLock) return;
+        const todo = [];
+        for (const k of keepGet()) if (!same(await X.getValue(b, k.sheet, k.ref), k.value)) todo.push(k);
+        if (!todo.length) return;
+        for (const k of todo) await X.setValue(b, k.sheet, k.ref, k.value, { date: k.date });
+        await writeOut(b);
+        const what = [...new Set(todo.map(k => k.label))].slice(0, 3).join(' ');
+        toast(`Excel saved over ${todo.length === 1 ? 'a change' : 'some changes'} from Arachne, so they're back: ${what} Close the tracker in Excel while you use Arachne so this doesn't repeat.`);
+      } finally { N.restoring = false; }
+      await load();
+    }), 0);
+  }
+
   // ---------- writes, undo, versions ----------
   function queue(fn) { N.busy = N.busy.then(fn).catch(e => { N.writing = false; toast('Could not save: ' + (e.message || e)); }); return N.busy; }
   const writable = () => { if (N.locked && !N.ignoreLock) { toast('Excel has the file open. Close it there (or click the status chip), then try again.'); return false; } return true; };
@@ -101,6 +157,7 @@
       await writeOut(book);
       N.undo.push({ label, before, after: edits, at: Date.now() }); if (N.undo.length > 300) N.undo.shift();
       if (!fromRedo) N.redo = [];
+      keepAdd(label, edits);
       await load();
       toast(label, 1);
     });
@@ -116,6 +173,7 @@
       await snapshot(false);
       for (const b of op.before) await X.setRaw(book, b.sheet, b.ref, b.raw);
       await writeOut(book);
+      keepDrop(op.after);
       N.undo.pop(); N.redo.push(op);
       await load(); toast('Undone: ' + op.label);
     });
@@ -200,6 +258,7 @@
     if (ready) chip = N.locked && !N.ignoreLock
       ? `<button class="nx-st warn" onclick="NX.lock()" title="Click to edit anyway">● Open in Excel, read-only here</button>`
       : `<button class="nx-st" onclick="NX.reload(1)" title="${esc(N.path)}. Click to reload.">● Synced ${p2(new Date(N.lastSync).getHours())}:${p2(new Date(N.lastSync).getMinutes())}</button>`;
+    if (ready && N.lost && N.lost.length && N.locked && !N.ignoreLock) chip = `<span class="nx-st warn" title="${esc([...new Set(N.lost.map(k => k.label))].join(' '))}">● Excel saved over ${N.lost.length === 1 ? '1 change' : N.lost.length + ' changes'} · close Excel to put ${N.lost.length === 1 ? 'it' : 'them'} back</span>` + chip;
     const body = { today: today, people: people, insights: insights, history: history }[N.sub]();
     return `<div class="bar"><div class="tabs nx-tabs">${tabs.map(([k, l]) => `<button class="${k === N.sub ? 'on' : ''}" onclick="NX.show('${k}')">${l}</button>`).join('')}</div>
       <span style="flex:1"></span>${chip}${ready ? `<button onclick="NX.excel()" title="Open the tracker in Excel">Open in Excel</button><button class="p" onclick="NX.edit()">＋ Add someone</button>` : ''}</div>${body}`;

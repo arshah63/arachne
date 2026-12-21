@@ -274,6 +274,9 @@ const Tracker = (() => {
     const byNorm = {}; for (const [h, c] of Object.entries(col)) byNorm[norm(h)] = [h, c];
     for (const h of INPUTS) if (!col[h] && byNorm[norm(h)]) col[h] = byNorm[norm(h)][1];
     for (const [h, alts] of Object.entries(ALIASES)) if (!col[h]) { const a = alts.find((x) => byNorm[norm(x)]); if (a) { col[h] = byNorm[norm(a)][1]; alias[h] = byNorm[norm(a)][0]; } }
+    // Last resort: a header that merely contains a telling word, e.g. "Warmth (1–5 scale)" or "First reply on".
+    const LOOSE = { 'Warmth': /warmth/, 'Connected date': /first ?reply|repl(y|ied) (date|on)/, 'Date sent': /request sent|date sent|sent on/, 'Reply speed': /reply speed|days to (reply|respond)/ };
+    for (const [h, re] of Object.entries(LOOSE)) if (!col[h]) { const k = Object.keys(byNorm).find((x) => re.test(x)); if (k) { col[h] = byNorm[k][1]; alias[h] = byNorm[k][0]; } }
     let maxCol = 0; for (const c of head.keys()) { let n = 0; for (const ch of c) n = n * 26 + (ch.charCodeAt(0) - 64); maxCol = Math.max(maxCol, n); }
     if (!col.Name) throw new Error('The Contacts tab needs a "Name" column in row 1.');
     const out = []; let lastRow = 1; let firstEmpty = null;

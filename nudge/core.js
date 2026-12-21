@@ -313,10 +313,9 @@ const Tracker = (() => {
     else if (replied) stage = 'Replied';
     else if (fs >= 3) stage = 'Gone quiet';
     let next = null, action = '';
+    // No reminders for people who haven't replied: LinkedIn won't let you message someone who hasn't accepted.
     if (stage === 'Waiting') {
-      const lo = Math.max(sent, n('Nudge 1 date'), n('Nudge 2 date'), n('Nudge 3 date'));
-      next = lo ? lo + [S.fu1, S.fu2, S.fu3][fs] : today;
-      action = ['Nudge #1', 'Nudge #2', 'Last nudge'][fs];
+      action = 'Waiting for them to accept';
     } else if (stage === 'Replied' || stage === 'Referrer') {
       next = last ? last + (stage === 'Referrer' ? S.kwr : S.kwc) : today;
       action = stage === 'Referrer' ? 'Say thanks, share news' : "Check in, ask what's next";

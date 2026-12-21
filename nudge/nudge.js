@@ -411,65 +411,89 @@
     const d = L.map(p => p.dtc).filter(x => x !== null).sort((a, b) => a - b);
     const med = d.length ? (d.length % 2 ? d[(d.length - 1) / 2] : (d[d.length / 2 - 1] + d[d.length / 2]) / 2) : null;
     const group = (key, min = 1) => { const m = new Map(); for (const p of L) { const k = key(p); if (!k) continue; const g = m.get(k) || { k, n: 0, g: 0, r: 0 }; g.n++; if (p.green || p.refs > 0) g.g++; g.r += p.refs; m.set(k, g); } return [...m.values()].filter(g => g.n >= min); };
-    return { L, n, green, refs, referrers, d, med, group };
+    return { L, n, green, refs, referrers, d, med, group, avg: n ? green / n : 0 };
   }
-  const rateRows = groups => groups.sort((a, b) => (b.n >= 3) - (a.n >= 3) || b.g / b.n - a.g / a.n || b.n - a.n).map(g => ({ label: g.k, value: g.g / g.n, text: pct(g.g, g.n), small: `${g.g} of ${g.n}${g.n < 3 ? ', too few to read' : ''}`, tip: `${g.k}: ${g.g} of ${g.n} replied` }));
+  // Rate rows: groups with fewer than 3 people sink to the bottom and are drawn faded.
+  const rateRows = groups => groups.sort((a, b) => (b.n >= 3) - (a.n >= 3) || b.g / b.n - a.g / a.n || b.n - a.n)
+    .map(g => ({ label: g.k, value: g.g / g.n, text: pct(g.g, g.n), small: `${g.g} of ${g.n} replied`, thin: g.n < 3, tip: `${g.k}: ${g.g} of ${g.n} replied${g.n < 3 ? ' (too few to read much into)' : ''}` }));
   function charts() {
-    const s = stats(), out = [];
-    out.push({ title: 'From message to referral', sub: 'Everyone you have messaged, how many talked back, and how many went to bat for you.', max: s.n,
-      rows: [{ label: 'Messaged', value: s.n, text: String(s.n) }, { label: 'Replied', value: s.green, text: String(s.green), small: pct(s.green, s.n) }, { label: 'Referred you', value: s.referrers, text: String(s.referrers), small: pct(s.referrers, s.n) }] });
+    const s = stats(), plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+    const rate = (title, sub, groups) => ({ title, sub, rate: true, max: 1, avg: s.avg, rows: rateRows(groups) });
+    const unlock = [];
+    // Who replies
+    const who = [];
     const rel = s.group(p => p.Relation || null);
-    if (rel.length) out.push({ title: 'Who talks back, by relation', sub: 'Share who replied.', max: 1, rows: rateRows(rel) });
+    if (rel.length) who.push(rate('By how you know them', 'Share of people who replied, by relation.', rel)); else unlock.push('Fill in Relation (Alumni, Cold, Warm intro…) to see who replies most.');
+    const co = s.group(p => p.Company || null), coG = co.filter(g => g.n >= 3);
+    if (coG.length) who.push({ ...rate('By company', 'Companies where you messaged 3 or more people.', coG), rows: rateRows(coG).slice(0, 10) });
     const tier = s.group(p => p.tier || null);
-    if (tier.length && N.hasTiers) out.push({ title: 'Does company tier matter?', sub: tier.every(g => g.k === 'Unrated') ? 'Every company is unrated so far. Set tiers on the People tab.' : 'Share who replied, by the tier you gave their company.', max: 1, rows: rateRows(tier) });
-    const co = s.group(p => p.Company || null);
+    if (N.hasTiers && tier.length && !tier.every(g => g.k === 'Unrated')) who.push(rate('By company tier', 'Share who replied, by the tier you gave their company.', tier));
+    // Where referrals come from
+    const ref = [];
     const coR = co.filter(g => g.r > 0).sort((a, b) => b.r - a.r).slice(0, 10);
-    if (coR.length) out.push({ title: 'Where the referrals come from', sub: 'Referrals by company.', rows: coR.map(g => ({ label: g.k, value: g.r, text: String(g.r), small: `${g.n} messaged`, tip: `${g.k}: ${g.r} referrals from ${g.n} people` })) });
-    const coG = co.filter(g => g.n >= 3);
-    if (coG.length) out.push({ title: 'Reply rate by company', sub: 'Companies with 3 or more people messaged.', max: 1, rows: rateRows(coG).slice(0, 12) });
-    // Outreach vs. job pipeline: do companies where you have contacts move further on the board?
+    if (coR.length) ref.push({ title: 'Referrals by company', sub: 'Where people went to bat for you.', rows: coR.map(g => ({ label: g.k, value: g.r, text: String(g.r), small: `${plural(g.n, 'person')} messaged`.replace('persons', 'people'), tip: `${g.k}: ${g.r} referrals from ${g.n} people` })) });
+    else unlock.push('Type a number in Referral when someone refers you to see where referrals come from.');
+    const top = [...s.L].filter(p => p.score > 0).sort((a, b) => b.score - a.score || b.refs - a.refs).slice(0, 8);
+    if (top.length) ref.push({ title: 'Your most valuable people', sub: 'Ranked by value score: referrals, reply speed, calls, warmth.', leader: top });
     const withJobs = co.map(g => ({ ...g, jobs: jobsAt(g.k) })).filter(g => g.jobs.length);
-    if (withJobs.length) out.push({ title: 'Outreach where you want to work', sub: 'Companies on your job board, by people you messaged there. The line under each name shows where those jobs are on the board.', rows: withJobs.sort((a, b) => b.n - a.n).slice(0, 10).map(g => ({ label: g.k, value: g.n, text: String(g.n), small: `${g.g} replied · ${g.r} referral${g.r === 1 ? "" : "s"} · ${[...new Set(g.jobs.map(j => colName(j.col)))].join(', ')}`, tip: `${g.k}: ${g.n} people, ${g.jobs.length} jobs` })) });
-    const nud = [0, 1, 2, 3].map(k => { const l = s.L.filter(p => p.fs === k), g = l.filter(p => p.green || p.refs > 0).length; return { label: k === 0 ? 'No nudges' : k === 3 ? '3 nudges' : `${k} nudge${k > 1 ? 's' : ''}`, value: l.length ? g / l.length : 0, text: l.length ? pct(g, l.length) : '–', small: `${g} of ${l.length}` }; });
-    out.push({ title: 'Do nudges pay off?', sub: 'Share who replied, by how many nudges they got.', max: 1, rows: nud });
+    if (withJobs.length) ref.push({ title: 'Outreach where you want to work', sub: 'Companies on your job board, by people you messaged there.', rows: withJobs.sort((a, b) => b.n - a.n).slice(0, 10).map(g => ({ label: g.k, value: g.n, text: String(g.n), small: `${g.g} replied · ${plural(g.r, 'referral')} · ${[...new Set(g.jobs.map(j => colName(j.col)))].join(', ')}`, tip: `${g.k}: ${g.n} people, ${g.jobs.length} jobs` })) });
+    // Effort and timing
+    const eff = [];
+    const nud = [0, 1, 2, 3].map(k => { const l = s.L.filter(p => p.fs === k), g = l.filter(p => p.green || p.refs > 0).length; return { label: k === 0 ? 'No nudges' : k === 3 ? '3 nudges' : `${k} nudge${k > 1 ? 's' : ''}`, value: l.length ? g / l.length : 0, text: l.length ? pct(g, l.length) : '–', small: `${g} of ${l.length} replied`, thin: l.length < 3 }; });
+    if (s.L.some(p => p.fs > 0)) eff.push({ title: 'Do nudges pay off?', sub: 'Share who replied, by how many nudges they got.', rate: true, max: 1, avg: s.avg, keep: true, rows: nud });
+    else unlock.push('Log nudges from the Today tab to see whether following up pays off.');
     if (s.d.length >= 3) {
       const B = [['Same or next day', 0, 1], ['2–3 days', 2, 3], ['4–7 days', 4, 7], ['8–14 days', 8, 14], ['15+ days', 15, 1e9]];
-      out.push({ title: 'How fast they come around', sub: `Days from first message to a reply. ${s.d.length} people with both dates.`, rows: B.map(([l, a, b]) => { const c = s.d.filter(x => x >= a && x <= b).length; return { label: l, value: c, text: String(c), small: pct(c, s.d.length) }; }) });
-    } else out.push({ title: 'How fast they come around', sub: 'Needs a Date sent and a Connected date on at least 3 people.', rows: [] });
+      eff.push({ title: 'How fast they reply', sub: `Days from first message to a reply, for ${s.d.length} people with both dates.`, keep: true, rows: B.map(([l, a, b]) => { const c = s.d.filter(x => x >= a && x <= b).length; return { label: l, value: c, text: String(c), small: pct(c, s.d.length) }; }) });
+    } else unlock.push(`Add a Date sent and a Connected date for at least 3 people to see how fast they reply (${s.d.length} so far).`);
     const bat = s.group(p => p.Batch || null);
-    if (bat.length) out.push({ title: 'Batch by batch', sub: 'Share who replied, per campaign.', max: 1, rows: rateRows(bat) });
-    const top = [...s.L].sort((a, b) => b.score - a.score).slice(0, 10).filter(p => p.score > 0);
-    if (top.length) out.push({ title: 'Your most valuable people', sub: 'Value score out of 100: referrals, speed, calls, warmth, company tier.', max: 100, rows: top.map(p => ({ label: p.Name, value: p.score, text: String(p.score), small: p.Company || '', tip: `${p.Name}: ${p.refs} referrals, ${p.stage}` })) });
-    return { s, out };
+    if (bat.length) eff.push(rate('Batch by batch', 'Share who replied, per campaign.', bat)); else if (N.data.col.Batch) unlock.push('Tag people with a Batch to compare campaigns.');
+    const sections = [['Who replies', who], ['Where referrals come from', ref], ['Effort and timing', eff]].filter(x => x[1].length).map(([title, list]) => ({ title, list }));
+    return { s, sections, unlock };
   }
   function finding(s) {
     const rel = s.group(p => p.Relation || null, 5).map(g => ({ ...g, rate: g.g / g.n })).sort((a, b) => b.rate - a.rate);
     if (rel.length >= 2) {
       const [b, w] = [rel[0], rel[rel.length - 1]];
-      if (w.rate > 0 && b.rate / w.rate >= 1.5) return `${b.k} reply ${(b.rate / w.rate).toFixed(1).replace('.0', '')}× as often as ${w.k.toLowerCase()} outreach`;
-      if (w.rate === 0 && b.rate > 0) return `${b.k} reply at ${pct(b.g, b.n)}. ${w.k} haven't yet`;
+      if (w.rate > 0 && b.rate / w.rate >= 1.5) return { head: `${b.k} reply ${(b.rate / w.rate).toFixed(1).replace('.0', '')}× as often as ${w.k.toLowerCase()} outreach`, act: `${b.g} of ${b.n} ${b.k.toLowerCase()} replied, against ${w.g} of ${w.n} ${w.k.toLowerCase()}. Put more of your next batch into ${b.k.toLowerCase()}.` };
+      if (w.rate === 0 && b.rate > 0) return { head: `${b.k} reply at ${pct(b.g, b.n)}. ${w.k} haven't yet`, act: `Lean on ${b.k.toLowerCase()} while ${w.k.toLowerCase()} outreach warms up.` };
     }
-    return `${pct(s.green, s.n)} of the people you message reply`;
+    return { head: `${pct(s.green, s.n)} of the people you message reply`, act: 'Log replies and referrals as they come in, and this page will tell you where to focus.' };
   }
   function bars(c) {
-    if (!c.rows.length) return `<p class="m">${esc(c.sub)}</p>`;
-    const max = c.max || Math.max(...c.rows.map(r => r.value), 1);
-    return `<div class="nx-bars">${c.rows.map((r, i) => `<div class="nx-b" title="${esc(r.tip || `${r.label}: ${r.text}`)}"><span class="nx-lab"><span>${esc(r.label)}</span>${r.small ? `<small class="m">${esc(r.small)}</small>` : ''}</span><span class="nx-trk"><i style="width:${Math.max(0.5, (100 * r.value) / max).toFixed(1)}%${c.max === 1 && i === 0 && c.rows.length > 1 && r.value > 0 ? ';background:var(--ac)' : ''}"></i></span><span class="nx-val"><b>${esc(r.text)}</b></span></div>`).join('')}</div>`;
+    const rows = c.rows; if (!rows.length) return '';
+    const max = c.max || Math.max(...rows.map(r => r.value), 1);
+    const solid = rows.filter(r => !r.thin), best = solid.length > 1 ? Math.max(...solid.map(r => r.value)) : null;
+    const avg = c.rate && c.avg ? `<span class="nx-avg" style="left:${(100 * c.avg).toFixed(1)}%"></span>` : '';
+    return `<div class="nx-bars">${rows.map(r => `<div class="nx-b${r.thin ? ' thin' : ''}" title="${esc(r.tip || `${r.label}: ${r.text}`)}"><span class="nx-lab"><span>${esc(r.label)}</span>${r.small ? `<small class="m">${esc(r.small)}</small>` : ''}</span><span class="nx-trk"><i class="${best !== null && best > 0 && !r.thin && r.value === best ? 'best' : ''}" style="width:${Math.max(0.5, (100 * r.value) / max).toFixed(1)}%"></i>${avg}</span><span class="nx-val">${esc(r.text)}</span></div>`).join('')}</div>
+      ${avg ? `<div class="nx-legend"><span class="nx-dash"></span>Your average, ${pct(Math.round(c.avg * 1000), 1000)}${rows.some(r => r.thin) ? ' · faded rows have fewer than 3 people' : ''}</div>` : ''}`;
   }
-  const kpis = s => `<div class="kpi">${[[s.n, 'People messaged', '#1F4DB8'], [pct(s.green, s.n), `Replied (${s.green})`, '#22A6C9'], [s.refs, 'Referrals in hand', '#D62839'], [s.referrers, 'People went to bat for you', '#3B6FE0'], [s.med === null ? '–' : s.med, s.med === null ? 'Median days to a reply (needs dates)' : 'Median days to a reply', '#7C8AA8']].map(x => `<div class="k" style="border-top:3px solid ${x[2]}"><div class="m">${esc(x[1])}</div><div class="n">${esc(x[0])}</div></div>`).join('')}</div>`;
+  function leader(c) {
+    return `<ol class="nx-lead">${c.leader.map((p, i) => `<li onclick="NX.edit(${p.row})" title="Open ${esc(p.Name)}"><span class="nx-rank">${i + 1}</span>${av(p.Name)}<span class="nx-who"><b>${esc(p.Name)}</b><small class="m">${esc([p.Role, p.Company].filter(Boolean).join(' · '))}</small></span><span class="nx-chip nx-${esc(p.stage.replace(' ', ''))}">${esc(p.stage)}</span><span class="nx-refs">${p.refs ? `${p.refs} ref${p.refs > 1 ? 's' : ''}` : ''}</span><span class="nx-score"><b>${p.score}</b><small class="m">value</small></span></li>`).join('')}</ol>`;
+  }
+  const card = (c, big) => `<section class="nx-cc${big ? ' big' : ''}"><header><h3>${esc(c.title)}</h3><p class="m">${esc(c.sub)}</p></header>${c.leader ? leader(c) : bars(c)}</section>`;
+  function hero(s, f) {
+    const step = (n, label, w) => `<div class="nx-step"><b>${n}</b><span>${label}</span><i style="width:${s.n ? Math.max(2, (100 * w) / s.n).toFixed(1) : 0}%"></i></div>`;
+    const arrow = (a, b) => `<div class="nx-arr"><span>${pct(a, b)}</span></div>`;
+    return `<div class="nx-hero"><div class="nx-hl">${N.presenting ? '' : `<button class="nx-pres" onclick="NX.present(0)">▶ Present</button>`}<div class="nx-eyebrow">What's working · ${esc(new Date().toLocaleDateString(undefined, { month: 'long', day: 'numeric' }))}</div><h1>${esc(f.head)}</h1><p>${esc(f.act)}</p></div>
+      <div class="nx-funnel">${step(s.n, 'messaged', s.n)}${arrow(s.green, s.n)}${step(s.green, 'replied', s.green)}${arrow(s.referrers, s.green)}${step(s.referrers, 'referred you', s.referrers)}
+        <div class="nx-side"><div><b>${s.refs}</b><span>referrals in hand</span></div><div><b>${s.med === null ? '–' : s.med}</b><span>${s.med === null ? 'median days to reply (needs dates)' : 'median days to reply'}</span></div></div></div></div>`;
+  }
+  const sectionHTML = (sec, i) => `<div class="nx-sec"><div class="nx-sh"><span class="nx-num">${p2(i + 1)}</span><h2>${esc(sec.title)}</h2></div>
+    <div class="nx-grid">${sec.list.map((c, k) => card(c, k === 0 || (k === sec.list.length - 1 && sec.list.length % 2 === 0))).join('')}</div></div>`;
+  const unlockHTML = u => u.length ? `<div class="nx-unlock"><b>Unlock more</b><ul>${u.map(x => `<li>${esc(x)}</li>`).join('')}</ul></div>` : '';
   function insights() {
-    const { s, out } = charts();
-    return `<main><div class="mh" style="margin:6px 0 14px"><h2 style="margin:0;max-width:820px">${esc(s.n ? finding(s) : 'Nothing to chart yet')}</h2><button class="p" onclick="NX.present(0)">Present</button></div>
-      ${kpis(s)}<div class="two">${out.map(c => `<div class="box"><b>${esc(c.title)}</b>${c.rows.length ? `<p class="m" style="margin:2px 0 10px">${esc(c.sub)}</p>` : ''}${bars(c)}</div>`).join('')}</div></main>`;
+    const { s, sections, unlock } = charts();
+    if (!s.n) return `<main><div class="empty"><b>Nothing to chart yet.</b><p class="m">Add people to your tracker and this page fills in.</p></div></main>`;
+    return `<main class="nx-ins" style="padding-top:6px">${hero(s, finding(s))}${sections.map(sectionHTML).join('')}${unlockHTML(unlock)}</main>`;
   }
   function present(i) {
     if (!N.data) return;
-    const { s, out } = charts();
-    const slides = [{ head: finding(s), body: kpis(s) }, ...out.filter(c => c.rows.length).map(c => ({ head: c.title, sub: c.sub, body: bars(c) }))];
+    const { s, sections } = charts();
+    N.presenting = true; const slides = [hero(s, finding(s)), ...sections.flatMap((sec, k) => sec.list.map(c => `<div class="nx-sec"><div class="nx-sh"><span class="nx-num">${p2(k + 1)}</span><h2>${esc(sec.title)}</h2></div>${card(c, true)}</div>`))]; N.presenting = false;
     N.slide = Math.max(0, Math.min(i, slides.length - 1));
-    const sl = slides[N.slide];
     let box = el('nx-present'); if (!box) { box = document.createElement('div'); box.id = 'nx-present'; box.className = 'nx-present'; document.body.appendChild(box); }
-    box.innerHTML = `<div class="nx-slide"><h1>${esc(sl.head)}</h1>${sl.sub ? `<p class="m" style="font-size:18px">${esc(sl.sub)}</p>` : ''}${sl.body}</div>
+    box.innerHTML = `<div class="nx-slide nx-ins">${slides[N.slide]}</div>
       <div class="nx-foot"><span class="m">Outreach, as of ${esc(new Date().toLocaleDateString(undefined, { month: 'long', day: 'numeric', year: 'numeric' }))} · ${N.slide + 1} / ${slides.length}</span>
       <span class="ra" style="margin:0"><button onclick="NX.present(${N.slide - 1})"${N.slide === 0 ? ' disabled' : ''}>Back</button><button class="p" onclick="NX.present(${N.slide + 1})"${N.slide === slides.length - 1 ? ' disabled' : ''}>Next</button><button onclick="window.print()">Save as PDF</button><button class="g" onclick="NX.endPresent()">Done</button></span></div>`;
     box.hidden = false;

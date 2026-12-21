@@ -429,7 +429,7 @@
     if (coG.length) out.push({ title: 'Reply rate by company', sub: 'Companies with 3 or more people messaged.', max: 1, rows: rateRows(coG).slice(0, 12) });
     // Outreach vs. job pipeline: do companies where you have contacts move further on the board?
     const withJobs = co.map(g => ({ ...g, jobs: jobsAt(g.k) })).filter(g => g.jobs.length);
-    if (withJobs.length) out.push({ title: 'Outreach where you want to work', sub: 'Companies on your job board, by people you messaged there. Small text shows where those jobs sit on the board.', rows: withJobs.sort((a, b) => b.n - a.n).slice(0, 10).map(g => ({ label: g.k, value: g.n, text: String(g.n), small: `${g.g} replied · ${g.r} ref · ${[...new Set(g.jobs.map(j => colName(j.col)))].join(', ')}`, tip: `${g.k}: ${g.n} people, ${g.jobs.length} jobs` })) });
+    if (withJobs.length) out.push({ title: 'Outreach where you want to work', sub: 'Companies on your job board, by people you messaged there. The line under each name shows where those jobs are on the board.', rows: withJobs.sort((a, b) => b.n - a.n).slice(0, 10).map(g => ({ label: g.k, value: g.n, text: String(g.n), small: `${g.g} replied · ${g.r} referral${g.r === 1 ? "" : "s"} · ${[...new Set(g.jobs.map(j => colName(j.col)))].join(', ')}`, tip: `${g.k}: ${g.n} people, ${g.jobs.length} jobs` })) });
     const nud = [0, 1, 2, 3].map(k => { const l = s.L.filter(p => p.fs === k), g = l.filter(p => p.green || p.refs > 0).length; return { label: k === 0 ? 'No nudges' : k === 3 ? '3 nudges' : `${k} nudge${k > 1 ? 's' : ''}`, value: l.length ? g / l.length : 0, text: l.length ? pct(g, l.length) : '–', small: `${g} of ${l.length}` }; });
     out.push({ title: 'Do nudges pay off?', sub: 'Share who replied, by how many nudges they got.', max: 1, rows: nud });
     if (s.d.length >= 3) {
@@ -454,7 +454,7 @@
   function bars(c) {
     if (!c.rows.length) return `<p class="m">${esc(c.sub)}</p>`;
     const max = c.max || Math.max(...c.rows.map(r => r.value), 1);
-    return `<div class="nx-bars">${c.rows.map((r, i) => `<div class="nx-b" title="${esc(r.tip || `${r.label}: ${r.text}`)}"><span class="nx-lab">${esc(r.label)}</span><span class="nx-trk"><i style="width:${Math.max(0.5, (100 * r.value) / max).toFixed(1)}%${c.max === 1 && i === 0 && c.rows.length > 1 && r.value > 0 ? ';background:var(--ac)' : ''}"></i></span><span class="nx-val"><b>${esc(r.text)}</b> ${r.small ? `<small class="m">${esc(r.small)}</small>` : ''}</span></div>`).join('')}</div>`;
+    return `<div class="nx-bars">${c.rows.map((r, i) => `<div class="nx-b" title="${esc(r.tip || `${r.label}: ${r.text}`)}"><span class="nx-lab"><span>${esc(r.label)}</span>${r.small ? `<small class="m">${esc(r.small)}</small>` : ''}</span><span class="nx-trk"><i style="width:${Math.max(0.5, (100 * r.value) / max).toFixed(1)}%${c.max === 1 && i === 0 && c.rows.length > 1 && r.value > 0 ? ';background:var(--ac)' : ''}"></i></span><span class="nx-val"><b>${esc(r.text)}</b></span></div>`).join('')}</div>`;
   }
   const kpis = s => `<div class="kpi">${[[s.n, 'People messaged', '#1F4DB8'], [pct(s.green, s.n), `Replied (${s.green})`, '#22A6C9'], [s.refs, 'Referrals in hand', '#D62839'], [s.referrers, 'People went to bat for you', '#3B6FE0'], [s.med === null ? '–' : s.med, s.med === null ? 'Median days to a reply (needs dates)' : 'Median days to a reply', '#7C8AA8']].map(x => `<div class="k" style="border-top:3px solid ${x[2]}"><div class="m">${esc(x[1])}</div><div class="n">${esc(x[0])}</div></div>`).join('')}</div>`;
   function insights() {

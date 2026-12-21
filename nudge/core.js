@@ -31,22 +31,7 @@ const NudgeCore = (env) => {
       const d = parse(await sf.async('string'));
       sst = Array.from(d.getElementsByTagName('si')).map((si) => Array.from(si.getElementsByTagName('t')).map((t) => t.textContent).join(''));
     }
-    // Cell styles with a green fill: people often mark "replied" or "referred" by colouring the cell green.
-    const greenXf = new Set();
-    const stf = zip.file('xl/styles.xml');
-    if (stf) {
-      const st = parse(await stf.async('string'));
-      const fillsEl = st.getElementsByTagName('fills')[0], xfsEl = st.getElementsByTagName('cellXfs')[0];
-      const green = (fillsEl ? kids(fillsEl, 'fill') : []).map((f) => {
-        const pf = kids(f, 'patternFill')[0]; if (!pf || pf.getAttribute('patternType') === 'none') return false;
-        const fg = kids(pf, 'fgColor')[0]; const rgb = fg && fg.getAttribute('rgb');
-        if (!rgb || rgb.length < 6) return false;
-        const h = rgb.slice(-6), r = parseInt(h.slice(0, 2), 16), g = parseInt(h.slice(2, 4), 16), b = parseInt(h.slice(4, 6), 16);
-        return g >= 100 && g > r + 40 && g > b + 20;
-      });
-      (xfsEl ? kids(xfsEl, 'xf') : []).forEach((x, i) => { if (green[+x.getAttribute('fillId')]) greenXf.add(String(i)); });
-    }
-    return { zip, sheets, sst, greenXf, docs: {}, dirty: new Set() };
+    return { zip, sheets, sst, docs: {}, dirty: new Set() };
   }
 
   async function doc(book, name) {
@@ -74,15 +59,13 @@ const NudgeCore = (env) => {
   async function grid(book, name) {
     const d = await doc(book, name);
     const sd = d.getElementsByTagName('sheetData')[0];
-    const out = new Map(); out.green = new Map(); // green.get(row) = Set of columns whose cell is filled green
+    const out = new Map();
     for (const row of kids(sd, 'row')) {
       const rn = +row.getAttribute('r');
       const m = new Map();
       for (const c of kids(row, 'c')) {
         const v = cellValue(c, book.sst);
-        const cl = splitRef(c.getAttribute('r'))[0];
-        if (v !== null && v !== '') m.set(cl, v);
-        if (book.greenXf && book.greenXf.has(c.getAttribute('s'))) { if (!out.green.has(rn)) out.green.set(rn, new Set()); out.green.get(rn).add(cl); }
+        if (v !== null && v !== '') m.set(splitRef(c.getAttribute('r'))[0], v);
       }
       if (m.size) out.set(rn, m);
     }
@@ -256,7 +239,6 @@ const Tracker = (() => {
     'Nudge 1 sent?', 'Nudge 1 date', 'Nudge 2 sent?', 'Nudge 2 date', 'Nudge 3 sent?', 'Nudge 3 date', 'Referrals', 'First referral date',
     'Call / chat held?', 'Call date', 'Last check-in', 'Pause follow-ups?', 'Notes', 'Connection message'];
   const ALIASES = { 'Date sent': ['Date', 'Date Sent', 'Sent'], 'Connected?': ['Response', 'Responded', 'Replied', 'Connected'], 'Referrals': ['Referral', 'Referred'], 'Notes': ['Note'] };
-  const GREEN_OK = ['Connected?', 'Referrals', 'Nudge 1 sent?', 'Nudge 2 sent?', 'Nudge 3 sent?', 'Call / chat held?'];
   const yes = (v) => /^(y|yes|true|x|✓|✔|replied|responded|connected|accepted)$/i.test(String(v ?? '').trim()) || v === true;
   const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
   const ser = (y, m, d) => Math.round((Date.UTC(y, m, d) - EPOCH) / 864e5);
@@ -292,8 +274,6 @@ const Tracker = (() => {
       lastRow = r;
       const p = { row: r };
       for (const h of INPUTS) { let v = get(h); if (DATES.has(h) && typeof v !== 'number') v = parseDate(v); p[h] = v; }
-      const gr = grid.green && grid.green.get(r); // an empty yes/no cell filled green counts as Yes
-      if (gr) for (const h of GREEN_OK) if (col[h] && gr.has(col[h]) && (p[h] === null || p[h] === '')) p[h] = 'Yes';
       out.push(derive(p, S, T, today));
     }
     return { col, alias, maxCol, list: out, firstEmpty: firstEmpty ?? lastRow + 1 };

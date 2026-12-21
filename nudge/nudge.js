@@ -31,7 +31,7 @@
   function refresh() {
     if (typeof view === 'undefined') return;
     const a0 = document.activeElement, typing = a0 && a0.closest && a0.closest('#app') && /INPUT|TEXTAREA|SELECT/.test(a0.tagName);
-    if (view !== 'nudge') { if (!N.shown && N.mode === 'ready' && !typing) { N.shown = true; render(); if (cur) drawJob(); } else nav(); return; }
+    if (view !== 'nudge' && view !== 'contacts') { if (!N.shown && N.mode === 'ready' && !typing) { N.shown = true; render(); if (cur) drawJob(); } else nav(); return; }
     const a = document.activeElement;
     if (a && a.closest && a.closest('#app') && /INPUT|TEXTAREA|SELECT/.test(a.tagName)) { nav(); chips(); N.stale = true; return; }
     render();
@@ -551,9 +551,69 @@
       <p style="margin:8px 0 0"><a href="#" onclick="NX.company(${esc(JSON.stringify(String(company)))});return false">See them in Nudge →</a></p></div>`;
   }
 
+  // ---------- Contacts: everyone in one place (Excel tracker people + contacts saved inside jobs) ----------
+  const C = { q: '', src: '', stage: '', sort: 'value', group: false };
+  function allContacts() {
+    const list = [], byName = new Map();
+    for (const p of (N.data ? N.data.list : [])) {
+      const c = { kind: 'person', p, name: String(p.Name).trim(), role: p.Role || '', company: p.Company || '', linkedin: p['LinkedIn URL'] || '', email: '', stage: p.stage, relation: p.Relation || '',
+        refs: p.refs, warmth: p.warmth, last: p.last, status: p.status, overdue: p.overdue, score: p.score, jobs: p.Company ? jobsAt(p.Company) : [], notes: p.Notes || '' };
+      list.push(c); byName.set(c.name.toLowerCase(), c);
+    }
+    for (const j of S.jobs) for (const x of j.contacts || []) {
+      const nm = String(x.name || '').trim(); if (!nm) continue;
+      const hit = byName.get(nm.toLowerCase());
+      if (hit) { if (!hit.jobs.includes(j)) hit.jobs.push(j); hit.email = hit.email || x.email || ''; hit.linkedin = hit.linkedin || x.linkedin || ''; continue; }
+      list.push({ kind: 'job', j, name: nm, role: x.role || '', company: j.company || '', linkedin: x.linkedin || '', email: x.email || '', stage: 'Job contact', relation: '', refs: 0, warmth: 0, last: null, status: '', overdue: 0, score: -1, jobs: [j], notes: x.notes || '' });
+    }
+    return list;
+  }
+  function cFiltered() {
+    const q = C.q.trim().toLowerCase();
+    const l = allContacts().filter(c => (!C.src || (C.src === 'tracker' ? c.kind === 'person' : c.kind === 'job' || c.jobs.length)) && (!C.stage || c.stage === C.stage)
+      && (!q || [c.name, c.role, c.company, c.relation, c.notes, c.email].some(v => String(v).toLowerCase().includes(q))));
+    const cmp = { value: (a, b) => b.refs - a.refs || b.score - a.score, recent: (a, b) => (b.last || 0) - (a.last || 0), warmth: (a, b) => b.warmth - a.warmth || b.refs - a.refs, name: (a, b) => a.name.localeCompare(b.name), company: (a, b) => a.company.localeCompare(b.company) || a.name.localeCompare(b.name) }[C.sort];
+    return l.sort(cmp);
+  }
+  function cCard(c, i) {
+    const open = c.kind === 'person' ? `NX.edit(${c.p.row})` : `openJob('${c.j.id}')`;
+    const li = /^https?:\/\//.test(c.linkedin) ? `<a href="${esc(c.linkedin)}" target="_blank" rel="noopener" onclick="event.stopPropagation()">LinkedIn ↗</a>` : '';
+    const em = c.email ? `<a href="mailto:${esc(c.email)}" onclick="event.stopPropagation()">Email</a>` : '';
+    const due = c.status === 'Late' ? `<span class="nx-chip nx-Late">${c.overdue}d late</span>` : c.status === 'Today' ? '<span class="nx-chip nx-Today">Due today</span>' : '';
+    const jobs = c.jobs.length ? `<a href="#" onclick="event.stopPropagation();${c.jobs.length === 1 ? `openJob('${c.jobs[0].id}')` : `view='board';q=${esc(JSON.stringify(c.company.toLowerCase()))};render()`};return false">💼 ${c.jobs.length === 1 ? esc(c.jobs[0].title || 'Job') : c.jobs.length + ' jobs'}</a>` : '';
+    return `<div class="nxc-card${c.refs ? ' ref' : c.stage === 'Replied' ? ' rep' : ''}" onclick="${open}" title="Open ${esc(c.name)}">
+      <span class="nxc-src">${c.kind === 'person' ? 'Tracker' : 'Job contact'}</span>
+      <div class="nxc-h">${av(c.company || c.name)}<div class="t"><b>${esc(c.name)}</b><span class="m">${esc(c.role || '—')}</span><span class="m">${esc(c.company)}</span></div></div>
+      <div class="nxc-chips">${c.kind === 'person' ? `<span class="nx-chip nx-${esc(c.stage.replace(' ', ''))}">${esc(c.stage)}</span>` : ''}${due}${c.relation ? `<span class="tag">${esc(c.relation)}</span>` : ''}${c.refs ? `<span class="nx-chip nx-Referrer">${c.refs} referral${c.refs > 1 ? 's' : ''}</span>` : ''}${c.warmth ? `<i class="nx-heat" style="display:inline" title="Warmth ${c.warmth} of 5">${'●'.repeat(c.warmth)}<span>${'●'.repeat(5 - c.warmth)}</span></i>` : ''}</div>
+      <div class="nxc-f"><span>${c.last ? 'Last touch ' + esc(fmt(c.last)) : c.kind === 'job' ? 'Saved in a job' : 'No dates yet'}</span><span class="nxc-links">${jobs}${li}${em}</span></div></div>`;
+  }
+  function cBody() {
+    const l = cFiltered();
+    if (!l.length) return `<div class="empty" style="grid-column:1/-1"><b>No one matches.</b><p class="m">${N.data || S.jobs.some(j => (j.contacts || []).length) ? 'Try a different search or filter.' : 'Connect your Excel tracker on the Nudge page, or add contacts inside a job.'}</p></div>`;
+    if (!C.group) return l.slice(0, 400).map(cCard).join('');
+    const g = new Map(); for (const c of l) { const k = c.company || 'No company'; if (!g.has(k)) g.set(k, []); g.get(k).push(c); }
+    return [...g].sort((a, b) => b[1].length - a[1].length || a[0].localeCompare(b[0])).map(([k, cs]) => { const nj = k === 'No company' ? 0 : jobsAt(k).length, r = cs.reduce((t, c) => t + c.refs, 0);
+      return `<div class="nxc-co"><h3>${esc(k)}</h3><span class="m">${cs.length} ${cs.length === 1 ? 'person' : 'people'}${r ? ` · ${r} referral${r > 1 ? 's' : ''}` : ''}${nj ? ` · <a href="#" onclick="view='board';q=${esc(JSON.stringify(k.toLowerCase()))};render();return false">${nj} job${nj > 1 ? 's' : ''} on your board</a>` : ''}</span></div>` + cs.map(cCard).join(''); }).join('');
+  }
+  function contacts() {
+    const all = allContacts(), n = all.length, tr = all.filter(c => c.kind === 'person').length, rep = all.filter(c => c.stage === 'Replied' || c.refs).length, refs = all.reduce((t, c) => t + c.refs, 0), cos = new Set(all.map(c => c.company).filter(Boolean)).size;
+    const seg = (k, opts) => `<span class="nxc-seg">${opts.map(([v, l]) => `<button class="${C[k] === v ? 'on' : ''}" onclick="NX.cset('${k}',${JSON.stringify(v).replace(/"/g, '&quot;')})">${l}</button>`).join('')}</span>`;
+    const note = api() && N.mode !== 'ready' ? `<div class="sub" style="margin:0 24px 14px">Connect your Excel tracker on the <a href="#" onclick="NX.show('today');return false">Nudge</a> page to see everyone you've reached out to here.</div>` : '';
+    return `<div class="nxc-top"><h2>Contacts</h2>${N.mode === 'ready' ? `<button class="p" onclick="NX.edit()">＋ Add someone</button>` : ''}</div>
+      <div class="nxc-stats">${[[n, 'people'], [rep, 'replied'], [refs, 'referrals'], [cos, 'companies'], [tr, 'from your tracker']].map(x => `<div class="nxc-stat"><b>${x[0]}</b><span>${x[1]}</span></div>`).join('')}</div>${note}
+      <div class="nxc-bar"><input id="nxc-q" placeholder="🔍 Search name, company, role, notes" value="${esc(C.q)}" oninput="NX.cq(this.value)">
+        ${seg('src', [['', 'Everyone'], ['tracker', 'Tracker'], ['jobs', 'Linked to jobs']])}
+        <select onchange="NX.cset('stage',this.value)"><option value="">Every stage</option>${['Waiting', 'Replied', 'Referrer', 'Gone quiet', 'Paused', 'Job contact'].map(x => `<option ${C.stage === x ? 'selected' : ''}>${x}</option>`).join('')}</select>
+        <select onchange="NX.cset('sort',this.value)">${[['value', 'Most valuable'], ['recent', 'Recently in touch'], ['warmth', 'Warmest'], ['name', 'Name'], ['company', 'Company']].map(o => `<option value="${o[0]}" ${C.sort === o[0] ? 'selected' : ''}>Sort: ${o[1]}</option>`).join('')}</select>
+        ${seg('group', [[false, 'Cards'], [true, 'By company']])}<span class="m" id="nxc-n">${cFiltered().length} shown</span></div>
+      <div class="nxc-grid" id="nxc-body">${cBody()}</div>`;
+  }
+
   window.rFollow = page;
   window.NX = {
     show, act, edit, saveEdit, undo, redo, present, endPresent, restore, pq,
+    contacts, cq: v => { C.q = v; const b = el('nxc-body'); if (b) b.innerHTML = cBody(); const n = el('nxc-n'); if (n) n.textContent = cFiltered().length + ' shown'; },
+    cset: (k, v) => { C[k] = v; render(); },
     job: jobAct, cleanup, cleanGo, only: k => { N.show = k; render(); },
     peopleCount: () => (N.data ? N.data.list.length : 0),
     canUndo: () => N.undo.length > 0, canRedo: () => N.redo.length > 0,

@@ -291,14 +291,14 @@ const Tracker = (() => {
     let stage = 'Waiting';
     if (Y('Pause follow-ups?')) stage = 'Paused';
     else if (refs > 0) stage = 'Referrer';
-    else if (Y('Connected?')) stage = 'Green';
+    else if (Y('Connected?')) stage = 'Replied';
     else if (fs >= 3) stage = 'Gone quiet';
     let next = null, action = '';
     if (stage === 'Waiting') {
       const lo = Math.max(sent, n('Nudge 1 date'), n('Nudge 2 date'), n('Nudge 3 date'));
       next = lo ? lo + [S.fu1, S.fu2, S.fu3][fs] : today;
       action = ['Nudge #1', 'Nudge #2', 'Last nudge'][fs];
-    } else if (stage === 'Green' || stage === 'Referrer') {
+    } else if (stage === 'Replied' || stage === 'Referrer') {
       next = last ? last + (stage === 'Referrer' ? S.kwr : S.kwc) : today;
       action = stage === 'Referrer' ? 'Say thanks, share news' : "Check in, ask what's next";
     }

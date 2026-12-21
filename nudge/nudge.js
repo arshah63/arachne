@@ -146,7 +146,7 @@
     const f = first(p);
     const go = (label, ...eds) => { try { commit(label, uniq(eds.flat())); } catch (e) { toast(e.message); } };
     if (kind === 'nudge') { const k = p.fs + 1; if (k > 3) return; go(`Logged nudge #${k} to ${f}.`, E(p, `Nudge ${k} sent?`, 'Y'), E(p, `Nudge ${k} date`, tday())); }
-    else if (kind === 'green') go(`${f} turned green.`, E(p, 'Connected?', 'Y'), p['Connected date'] ? [] : E(p, 'Connected date', tday()));
+    else if (kind === 'green') go(`${f} replied.`, E(p, 'Connected?', 'Y'), p['Connected date'] ? [] : E(p, 'Connected date', tday()));
     else if (kind === 'ref') go(`${f} is at ${p.refs + 1} referral${p.refs ? 's' : ''}.`, E(p, 'Referrals', p.refs + 1), p['First referral date'] ? [] : E(p, 'First referral date', tday()),
       p.green ? [] : E(p, 'Connected?', 'Y'), p.green || p['Connected date'] ? [] : E(p, 'Connected date', tday()));
     else if (kind === 'checkin') go(`Checked in with ${f}.`, E(p, 'Last check-in', tday()));
@@ -344,7 +344,7 @@
   function people() {
     const r = rows();
     return `<main><div class="bar" style="padding:8px 0 12px"><input id="nx-q" placeholder="🔍 Search name, company, notes" value="${esc(N.pq)}" oninput="NX.pq(this.value)" style="flex:1;max-width:340px">
-      <select onchange="NX.pf('pstage',this.value)"><option value="">Every stage</option>${['Waiting', 'Green', 'Referrer', 'Gone quiet', 'Paused'].map(s => `<option ${s === N.pstage ? 'selected' : ''}>${s}</option>`).join('')}</select>
+      <select onchange="NX.pf('pstage',this.value)"><option value="">Every stage</option>${['Waiting', 'Replied', 'Referrer', 'Gone quiet', 'Paused'].map(s => `<option ${s === N.pstage ? 'selected' : ''}>${s}</option>`).join('')}</select>
       <select onchange="NX.pf('psort',this.value)">${[['next', 'Next nudge'], ['score', 'Value score'], ['name', 'Name'], ['company', 'Company']].map(o => `<option value="${o[0]}" ${N.psort === o[0] ? 'selected' : ''}>Sort: ${o[1]}</option>`).join('')}</select>
       <span class="m" id="nx-count">${r.n} of ${N.data.list.length}</span></div>
       <div class="scr box" style="padding:6px 12px"><table width="100%" class="nx-t"><thead><tr><th>Name</th><th>Company</th>${N.hasTiers ? '<th>Tier</th>' : ''}<th>Stage</th><th>Next nudge</th><th class="nx-num">Nudges</th><th class="nx-num">Referrals</th><th class="nx-num">Value</th></tr></thead><tbody id="nx-body">${r.html}</tbody></table></div></main>`;
@@ -413,31 +413,31 @@
     const group = (key, min = 1) => { const m = new Map(); for (const p of L) { const k = key(p); if (!k) continue; const g = m.get(k) || { k, n: 0, g: 0, r: 0 }; g.n++; if (p.green || p.refs > 0) g.g++; g.r += p.refs; m.set(k, g); } return [...m.values()].filter(g => g.n >= min); };
     return { L, n, green, refs, referrers, d, med, group };
   }
-  const rateRows = groups => groups.sort((a, b) => (b.n >= 3) - (a.n >= 3) || b.g / b.n - a.g / a.n || b.n - a.n).map(g => ({ label: g.k, value: g.g / g.n, text: pct(g.g, g.n), small: `${g.g} of ${g.n}${g.n < 3 ? ', too few to read' : ''}`, tip: `${g.k}: ${g.g} of ${g.n} turned green` }));
+  const rateRows = groups => groups.sort((a, b) => (b.n >= 3) - (a.n >= 3) || b.g / b.n - a.g / a.n || b.n - a.n).map(g => ({ label: g.k, value: g.g / g.n, text: pct(g.g, g.n), small: `${g.g} of ${g.n}${g.n < 3 ? ', too few to read' : ''}`, tip: `${g.k}: ${g.g} of ${g.n} replied` }));
   function charts() {
     const s = stats(), out = [];
     out.push({ title: 'From message to referral', sub: 'Everyone you have messaged, how many talked back, and how many went to bat for you.', max: s.n,
-      rows: [{ label: 'Messaged', value: s.n, text: String(s.n) }, { label: 'Turned green', value: s.green, text: String(s.green), small: pct(s.green, s.n) }, { label: 'Referred you', value: s.referrers, text: String(s.referrers), small: pct(s.referrers, s.n) }] });
+      rows: [{ label: 'Messaged', value: s.n, text: String(s.n) }, { label: 'Replied', value: s.green, text: String(s.green), small: pct(s.green, s.n) }, { label: 'Referred you', value: s.referrers, text: String(s.referrers), small: pct(s.referrers, s.n) }] });
     const rel = s.group(p => p.Relation || null);
-    if (rel.length) out.push({ title: 'Who talks back, by relation', sub: 'Share who turned green.', max: 1, rows: rateRows(rel) });
+    if (rel.length) out.push({ title: 'Who talks back, by relation', sub: 'Share who replied.', max: 1, rows: rateRows(rel) });
     const tier = s.group(p => p.tier || null);
-    if (tier.length && N.hasTiers) out.push({ title: 'Does company tier matter?', sub: tier.every(g => g.k === 'Unrated') ? 'Every company is unrated so far. Set tiers on the People tab.' : 'Share who turned green, by the tier you gave their company.', max: 1, rows: rateRows(tier) });
+    if (tier.length && N.hasTiers) out.push({ title: 'Does company tier matter?', sub: tier.every(g => g.k === 'Unrated') ? 'Every company is unrated so far. Set tiers on the People tab.' : 'Share who replied, by the tier you gave their company.', max: 1, rows: rateRows(tier) });
     const co = s.group(p => p.Company || null);
     const coR = co.filter(g => g.r > 0).sort((a, b) => b.r - a.r).slice(0, 10);
     if (coR.length) out.push({ title: 'Where the referrals come from', sub: 'Referrals by company.', rows: coR.map(g => ({ label: g.k, value: g.r, text: String(g.r), small: `${g.n} messaged`, tip: `${g.k}: ${g.r} referrals from ${g.n} people` })) });
     const coG = co.filter(g => g.n >= 3);
-    if (coG.length) out.push({ title: 'Green rate by company', sub: 'Companies with 3 or more people messaged.', max: 1, rows: rateRows(coG).slice(0, 12) });
+    if (coG.length) out.push({ title: 'Reply rate by company', sub: 'Companies with 3 or more people messaged.', max: 1, rows: rateRows(coG).slice(0, 12) });
     // Outreach vs. job pipeline: do companies where you have contacts move further on the board?
     const withJobs = co.map(g => ({ ...g, jobs: jobsAt(g.k) })).filter(g => g.jobs.length);
-    if (withJobs.length) out.push({ title: 'Outreach where you want to work', sub: 'Companies on your job board, by people you messaged there. Small text shows where those jobs sit on the board.', rows: withJobs.sort((a, b) => b.n - a.n).slice(0, 10).map(g => ({ label: g.k, value: g.n, text: String(g.n), small: `${g.g} green · ${g.r} ref · ${[...new Set(g.jobs.map(j => colName(j.col)))].join(', ')}`, tip: `${g.k}: ${g.n} people, ${g.jobs.length} jobs` })) });
+    if (withJobs.length) out.push({ title: 'Outreach where you want to work', sub: 'Companies on your job board, by people you messaged there. Small text shows where those jobs sit on the board.', rows: withJobs.sort((a, b) => b.n - a.n).slice(0, 10).map(g => ({ label: g.k, value: g.n, text: String(g.n), small: `${g.g} replied · ${g.r} ref · ${[...new Set(g.jobs.map(j => colName(j.col)))].join(', ')}`, tip: `${g.k}: ${g.n} people, ${g.jobs.length} jobs` })) });
     const nud = [0, 1, 2, 3].map(k => { const l = s.L.filter(p => p.fs === k), g = l.filter(p => p.green || p.refs > 0).length; return { label: k === 0 ? 'No nudges' : k === 3 ? '3 nudges' : `${k} nudge${k > 1 ? 's' : ''}`, value: l.length ? g / l.length : 0, text: l.length ? pct(g, l.length) : '–', small: `${g} of ${l.length}` }; });
-    out.push({ title: 'Do nudges pay off?', sub: 'Share who turned green, by how many nudges they got.', max: 1, rows: nud });
+    out.push({ title: 'Do nudges pay off?', sub: 'Share who replied, by how many nudges they got.', max: 1, rows: nud });
     if (s.d.length >= 3) {
       const B = [['Same or next day', 0, 1], ['2–3 days', 2, 3], ['4–7 days', 4, 7], ['8–14 days', 8, 14], ['15+ days', 15, 1e9]];
-      out.push({ title: 'How fast they come around', sub: `Days from first message to green. ${s.d.length} people with both dates.`, rows: B.map(([l, a, b]) => { const c = s.d.filter(x => x >= a && x <= b).length; return { label: l, value: c, text: String(c), small: pct(c, s.d.length) }; }) });
+      out.push({ title: 'How fast they come around', sub: `Days from first message to a reply. ${s.d.length} people with both dates.`, rows: B.map(([l, a, b]) => { const c = s.d.filter(x => x >= a && x <= b).length; return { label: l, value: c, text: String(c), small: pct(c, s.d.length) }; }) });
     } else out.push({ title: 'How fast they come around', sub: 'Needs a Date sent and a Connected date on at least 3 people.', rows: [] });
     const bat = s.group(p => p.Batch || null);
-    if (bat.length) out.push({ title: 'Batch by batch', sub: 'Share who turned green, per campaign.', max: 1, rows: rateRows(bat) });
+    if (bat.length) out.push({ title: 'Batch by batch', sub: 'Share who replied, per campaign.', max: 1, rows: rateRows(bat) });
     const top = [...s.L].sort((a, b) => b.score - a.score).slice(0, 10).filter(p => p.score > 0);
     if (top.length) out.push({ title: 'Your most valuable people', sub: 'Value score out of 100: referrals, speed, calls, warmth, company tier.', max: 100, rows: top.map(p => ({ label: p.Name, value: p.score, text: String(p.score), small: p.Company || '', tip: `${p.Name}: ${p.refs} referrals, ${p.stage}` })) });
     return { s, out };
@@ -446,17 +446,17 @@
     const rel = s.group(p => p.Relation || null, 5).map(g => ({ ...g, rate: g.g / g.n })).sort((a, b) => b.rate - a.rate);
     if (rel.length >= 2) {
       const [b, w] = [rel[0], rel[rel.length - 1]];
-      if (w.rate > 0 && b.rate / w.rate >= 1.5) return `${b.k} turn green ${(b.rate / w.rate).toFixed(1).replace('.0', '')}× as often as ${w.k.toLowerCase()} outreach`;
-      if (w.rate === 0 && b.rate > 0) return `${b.k} turn green at ${pct(b.g, b.n)}. ${w.k} haven't yet`;
+      if (w.rate > 0 && b.rate / w.rate >= 1.5) return `${b.k} reply ${(b.rate / w.rate).toFixed(1).replace('.0', '')}× as often as ${w.k.toLowerCase()} outreach`;
+      if (w.rate === 0 && b.rate > 0) return `${b.k} reply at ${pct(b.g, b.n)}. ${w.k} haven't yet`;
     }
-    return `${pct(s.green, s.n)} of the people you message turn green`;
+    return `${pct(s.green, s.n)} of the people you message reply`;
   }
   function bars(c) {
     if (!c.rows.length) return `<p class="m">${esc(c.sub)}</p>`;
     const max = c.max || Math.max(...c.rows.map(r => r.value), 1);
     return `<div class="nx-bars">${c.rows.map((r, i) => `<div class="nx-b" title="${esc(r.tip || `${r.label}: ${r.text}`)}"><span class="nx-lab">${esc(r.label)}</span><span class="nx-trk"><i style="width:${Math.max(0.5, (100 * r.value) / max).toFixed(1)}%${c.max === 1 && i === 0 && c.rows.length > 1 && r.value > 0 ? ';background:var(--ac)' : ''}"></i></span><span class="nx-val"><b>${esc(r.text)}</b> ${r.small ? `<small class="m">${esc(r.small)}</small>` : ''}</span></div>`).join('')}</div>`;
   }
-  const kpis = s => `<div class="kpi">${[[s.n, 'People messaged', '#1F4DB8'], [pct(s.green, s.n), `Turned green (${s.green})`, '#22A6C9'], [s.refs, 'Referrals in hand', '#D62839'], [s.referrers, 'People went to bat for you', '#3B6FE0'], [s.med === null ? '–' : s.med, s.med === null ? 'Median days to green (needs dates)' : 'Median days to green', '#7C8AA8']].map(x => `<div class="k" style="border-top:3px solid ${x[2]}"><div class="m">${esc(x[1])}</div><div class="n">${esc(x[0])}</div></div>`).join('')}</div>`;
+  const kpis = s => `<div class="kpi">${[[s.n, 'People messaged', '#1F4DB8'], [pct(s.green, s.n), `Replied (${s.green})`, '#22A6C9'], [s.refs, 'Referrals in hand', '#D62839'], [s.referrers, 'People went to bat for you', '#3B6FE0'], [s.med === null ? '–' : s.med, s.med === null ? 'Median days to a reply (needs dates)' : 'Median days to a reply', '#7C8AA8']].map(x => `<div class="k" style="border-top:3px solid ${x[2]}"><div class="m">${esc(x[1])}</div><div class="n">${esc(x[0])}</div></div>`).join('')}</div>`;
   function insights() {
     const { s, out } = charts();
     return `<main><div class="mh" style="margin:6px 0 14px"><h2 style="margin:0;max-width:820px">${esc(s.n ? finding(s) : 'Nothing to chart yet')}</h2><button class="p" onclick="NX.present(0)">Present</button></div>
@@ -513,7 +513,7 @@
     const l = peopleAt(company);
     if (!l.length) return `<div class="sub m" style="margin-bottom:14px">No outreach logged at ${esc(company)} in your tracker yet. <a href="#" onclick="closeM();NX.edit(0,{Company:${esc(JSON.stringify(String(company)))}});return false">Add someone there</a></div>`;
     const g = l.filter(p => p.green || p.refs > 0).length, r = l.reduce((s, p) => s + p.refs, 0);
-    return `<div class="sub" style="margin-bottom:14px"><b>Outreach at ${esc(company)}:</b> ${l.length} ${l.length === 1 ? 'person' : 'people'} · ${g} green · ${r} referral${r === 1 ? '' : 's'}
+    return `<div class="sub" style="margin-bottom:14px"><b>Outreach at ${esc(company)}:</b> ${l.length} ${l.length === 1 ? 'person' : 'people'} · ${g} replied · ${r} referral${r === 1 ? '' : 's'}
       <div style="margin-top:6px">${l.sort((a, b) => b.score - a.score).slice(0, 6).map(p => `<div><a href="#" onclick="closeM();NX.edit(${p.row});return false">${esc(p.Name)}</a> <span class="m">${esc(p.Role || '')}</span> <span class="nx-chip nx-${esc(p.stage.replace(' ', ''))}">${esc(p.stage)}</span>${p.status === 'Late' || p.status === 'Today' ? ` <span class="nx-chip nx-${esc(p.status)}">${esc(p.status === 'Late' ? p.overdue + 'd late' : 'Due today')}</span>` : ''}</div>`).join('')}</div>
       <p style="margin:8px 0 0"><a href="#" onclick="NX.company(${esc(JSON.stringify(String(company)))});return false">See them in Nudge →</a></p></div>`;
   }

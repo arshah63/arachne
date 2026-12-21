@@ -93,6 +93,34 @@ ipcMain.on('resume-reveal', (e, f) => { const p = safeRes(f); if (p && fs.exists
 ipcMain.on('resumes-dir', () => { fs.mkdirSync(RES, { recursive: true }); shell.openPath(RES); });
 ipcMain.handle('clip', () => clipboard.readText());
 
+// ---- Read a job posting from its link: load it in a hidden, sandboxed window (so pages built with
+// JavaScript render), then hand back the title, visible text and any schema.org JobPosting data.
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+async function readUrl(url) {
+  let u; try { u = new URL(String(url)); } catch (e) { return { error: 'That link does not look like a web address.' }; }
+  if (!/^https?:$/.test(u.protocol)) return { error: 'Only http and https links can be read.' };
+  const w = new BrowserWindow({ show: false, width: 1280, height: 900, webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, partition: 'arachne-read', backgroundThrottling: false } });
+  w.webContents.setAudioMuted(true);
+  w.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  w.webContents.session.on('will-download', (e, item) => item.cancel());
+  const ua = w.webContents.getUserAgent().replace(/\s*(Electron|arachne)\/\S+/gi, '');
+  const grab = () => w.webContents.executeJavaScript(`(() => {
+    const ld = [...document.querySelectorAll('script[type="application/ld+json"]')].map(s => s.textContent).slice(0, 20);
+    const og = n => (document.querySelector('meta[property="og:' + n + '"],meta[name="og:' + n + '"]') || {}).content || '';
+    return { title: document.title || og('title'), site: og('site_name'), text: (document.body ? document.body.innerText : '').slice(0, 60000), ld, url: location.href };
+  })()`, true);
+  try {
+    await Promise.race([w.loadURL(u.href, { userAgent: ua }), sleep(25000).then(() => { throw new Error('The page took too long to load.'); })]);
+    let r = await grab();
+    for (let i = 0; i < 8 && r.text.length < 1500 && !r.ld.some(x => /JobPosting/.test(x)); i++) { await sleep(750); r = await grab(); } // let app-style pages finish rendering
+    return r;
+  } catch (e) {
+    const m = String(e && e.message || '');
+    return { error: /ERR_|net::/.test(m) ? "Couldn't open that link. Check it, or your internet connection." : m || "Couldn't open the page." };
+  } finally { if (!w.isDestroyed()) w.destroy(); }
+}
+ipcMain.handle('read-url', (e, url) => readUrl(url));
+
 // ---- Follow-ups (Nudge): your Excel outreach tracker stays the master copy.
 // The page only ever touches the one .xlsx you picked and a "<name> versions" folder next to it.
 const NCFG = path.join(dir, 'followups.json');

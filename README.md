@@ -61,6 +61,7 @@ the app restores the newest good backup by itself.
 
 ## Using it
 - **Ctrl/Cmd+Z** undo, **Ctrl+Y** redo (also the ↶ ↷ buttons). **N** new job, **/** search.
+- **Add a job from its link:** ＋ Add job → paste the posting's link → **🌐 Read posting** (or just press Enter). Arachne opens the page in a hidden window, reads it, and fills in the fields, using the site's own job data (title, company, location, pay, type, date posted) when the page has it. Pasting a bare link into the description box does the same. Sites that make you sign in first (often LinkedIn) can't be read this way; copy the text from those.
 - **Bookmarklet:** Settings → drag "Save to Arachne" to your browser's bookmarks bar. On a job page click it,
   then in Arachne click **＋ Add job** → *Paste from bookmarklet*. (A bookmarklet saved under the old name still works.)
 - Scanning is offline and rule-based (no AI). It fills title, company, location, salary, work type, skills, experience,

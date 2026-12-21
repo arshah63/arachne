@@ -319,7 +319,7 @@ MORE=[['dept','Team / department'],['arr','Work arrangement'],['comp','Bonus / e
 AREAS=[['resp','Responsibilities'],['reqs','Minimum qualifications'],['prefs','Preferred qualifications'],['benefits','Benefits & perks']],
 fld=x=>`<div><label>${x[1]}</label><input id="a_${x[0]}" type="${x[2]||'text'}"></div>`;
 function openAdd(pre,cid){addTo=cid||null;const p=pre||{};$('#modal').innerHTML=`<div class="ov" onclick="if(event.target==this)closeM()"><div class="md wide"><div class="mh"><h3 style="margin:0">Add job</h3><button class="g" onclick="closeM()">✕</button></div>
- <div class="two-pane"><div><label class="lb">Paste the job posting</label><textarea id="a_desc" placeholder="Paste the full job description here, then click Scan…">${esc(p.x||'')}</textarea><p><button class="p" onclick="doScan()">🔍 Scan posting</button> <button onclick="fromClip()">📋 Paste from bookmarklet</button></p><div id="scanmsg" class="m"></div></div>
+ <div class="two-pane"><div>${window.desk&&desk.readUrl?`<label class="lb">Job posting link</label><div style="display:flex;gap:8px;margin-bottom:14px"><input id="a_link" placeholder="Paste the link to the posting" style="flex:1" onpaste="setTimeout(readLink,0)" onkeydown="if(event.key=='Enter')readLink()"><button class="p" id="a_read" onclick="readLink()">🌐 Read posting</button></div><label class="lb">Or paste the job posting</label>`:'<label class="lb">Paste the job posting</label>'}<textarea id="a_desc" placeholder="Paste the full job description here, then click Scan…" onpaste="pasteDesc(this)">${esc(p.x||'')}</textarea><p><button class="p" onclick="doScan()">🔍 Scan posting</button> <button onclick="fromClip()">📋 Paste from bookmarklet</button></p><div id="scanmsg" class="m"></div></div>
  <div><div class="f">${MAIN.map(fld).join('')}<div><label>Work type</label><select id="a_work"><option value=""></option><option>remote</option><option>hybrid</option><option>onsite</option></select></div>
  <div><label>Resume</label><select id="a_resume" data-prev="${esc(resById(S.set.defaultResume)?S.set.defaultResume:'')}" onchange="resPick(this)">${resOpts(resById(S.set.defaultResume)?S.set.defaultResume:'')}</select></div></div>
  <details><summary>More details</summary><div class="f">${MORE.map(fld).join('')}</div>${AREAS.map(x=>`<label class="lb" style="margin-top:10px">${x[1]}</label><textarea id="a_${x[0]}" rows="4"></textarea>`).join('')}</details></div></div>
@@ -331,6 +331,26 @@ function fill(o){let n=0;for(const x of[...MAIN,...MORE,...AREAS,['work']]){cons
  $('#a_sum').value=o.summary||'';const miss=['title','company','location','salary'].filter(k=>!o[k]);
  for(const k of['title','company','location','salary']){const e=$('#a_'+k);if(e&&!e.value){e.style.borderColor='#f59e0b';e.placeholder='Not in the text — type it'}else if(e)e.style.borderColor=''}
  const m=$('#scanmsg');if(m)m.innerHTML=`✅ Filled <b>${n}</b> fields.${miss.length?` Not found: <b>${miss.join(', ')}</b> — add by hand.`:''}`}
+/* ===== read a posting from its link (desktop app) ===== */
+function jobLD(list){const out=[],walk=o=>{if(!o||typeof o!='object')return;if(Array.isArray(o))return o.forEach(walk);const t=[].concat(o['@type']||[]);if(t.includes('JobPosting'))out.push(o);if(o['@graph'])walk(o['@graph'])};
+ for(const s of list||[]){try{walk(JSON.parse(s))}catch(e){}}return out[0]||null}
+const h2t=h=>{const d=new DOMParser().parseFromString('<body>'+String(h||'').replace(/<(br|\/p|\/li|\/h\d|\/div)[^>]*>/gi,'$&\n')+'</body>','text/html');d.querySelectorAll('li').forEach(l=>l.prepend('• '));return d.body.textContent.replace(/\n{3,}/g,'\n\n').trim()};
+function ldFields(jp){if(!jp)return{};const o={},str=v=>typeof v=='string'?v:v&&v.name||'',num=n=>n>=1000?'$'+Math.round(n).toLocaleString('en-US'):'$'+n;
+ o.title=str(jp.title);o.company=str(jp.hiringOrganization);
+ const locs=[].concat(jp.jobLocation||[]).map(l=>{const a=(l&&l.address)||l||{};return[a.addressLocality,a.addressRegion,str(a.addressCountry)].filter(Boolean).join(', ')}).filter(Boolean);o.location=[...new Set(locs)].slice(0,2).join(' / ');
+ if(/TELECOMMUTE/i.test(JSON.stringify(jp.jobLocationType||'')))o.work='remote';
+ const b=jp.baseSalary&&jp.baseSalary.value;if(b){const lo=b.minValue??b.value,hi=b.maxValue,u={YEAR:'/yr',HOUR:'/hr',MONTH:'/mo'}[String(b.unitText||'').toUpperCase()]||'';if(lo)o.salary=(hi&&hi!=lo?num(lo)+' – '+num(hi):num(lo))+(u?' '+u:'')}
+ const et=[].concat(jp.employmentType||[]).map(x=>String(x).toLowerCase().replace(/_/g,'-').replace(/^./,c=>c.toUpperCase()));if(et.length)o.type=et.join(', ');
+ if(jp.datePosted)o.posted=String(jp.datePosted).slice(0,10);o.desc=h2t(jp.description);return o}
+function pasteDesc(ta){setTimeout(()=>{const t=ta.value.trim(),l=$('#a_link');if(l&&/^https?:\/\/\S+$/.test(t)){l.value=t;ta.value='';readLink()}},0)}
+async function readLink(){const L=$('#a_link'),m=$('#scanmsg'),btn=$('#a_read');if(!L)return;const u=normUrl(L.value);if(!u)return;if(!isUrl(u)){m.textContent='That does not look like a link. It should start with https://';return}
+ if(btn)btn.disabled=true;m.innerHTML='⏳ Opening the posting and reading it… (a few seconds)';
+ let r;try{r=await desk.readUrl(u)}catch(e){r={error:e.message}}if(btn)btn.disabled=false;if(!$('#a_link'))return;
+ if(!r||r.error){m.innerHTML='⚠ '+esc((r&&r.error)||'Could not read that page.')+' Copy the posting text into the box below instead.';return}
+ const ld=ldFields(jobLD(r.ld)),text=ld.desc&&ld.desc.length>=300?ld.desc:(r.text||'').length>=(ld.desc||'').length?r.text:ld.desc; // the site's own job description is cleaner than the whole page
+ if(/sign ?in|log ?in|join now|authwall/i.test(r.title||'')&&!ld.title&&text.length<1500){m.innerHTML='⚠ That site wants you to sign in before it shows the posting. Open it in your browser and copy the text into the box below.';return}
+ $('#a_desc').value=text.slice(0,20000);const o=scan(text,r.title||'',u);for(const k in ld)if(ld[k]&&k!='desc')o[k]=ld[k];o.url=u;fill(o);const e=$('#a_url');if(e)e.value=u;
+ m.innerHTML=m.innerHTML.replace('✅','✅ Read the posting'+(ld.title?' (with the site\'s own job data)':'')+'.')}
 function doScan(){const t=$('#a_desc').value;if(!t.trim())return alert('Paste a job description first.');let u=normUrl($('#a_url').value);if(!u){const m=t.match(/https?:\/\/[^\s)>\]]+(?:jobs?|careers?|apply|positions?|openings?|requisition|view)[^\s)>\]]*/i);if(m)u=m[0].replace(/[.,;]+$/,'')}fill(scan(t,'',u));if($('#a_url')&&u)$('#a_url').value=u}
 async function fromClip(){try{const t=window.desk?await desk.clip():await navigator.clipboard.readText();const mm=t.match(/^(?:ARACHNE|HUNTR):/);if(!mm)return alert('Clipboard has no bookmarklet data.');const d=JSON.parse(t.slice(mm[0].length));openAdd({t:d.t,u:d.u,x:d.x})}catch(e){alert('Could not read clipboard. Paste the description manually.')}}
 function saveAdd(){const g=k=>($('#a_'+k)||{value:''}).value.trim();if(!g('title')||!g('company'))return alert('Title and company are required.');if(g('url')&&!isUrl(normUrl(g('url'))))return alert('That posting link does not look like a web address (it should start with https://).');

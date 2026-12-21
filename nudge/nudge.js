@@ -433,8 +433,8 @@
     const coR = co.filter(g => g.r > 0).sort((a, b) => b.r - a.r).slice(0, 10);
     if (coR.length) ref.push({ title: 'Referrals by company', sub: 'Where people went to bat for you.', rows: coR.map(g => ({ label: g.k, value: g.r, text: String(g.r), small: `${plural(g.n, 'person')} messaged`.replace('persons', 'people'), tip: `${g.k}: ${g.r} referrals from ${g.n} people` })) });
     else unlock.push('Type a number in Referral when someone refers you to see where referrals come from.');
-    const top = [...s.L].filter(p => p.score > 0).sort((a, b) => b.score - a.score || b.refs - a.refs).slice(0, 8);
-    if (top.length) ref.push({ title: 'Your most valuable people', sub: 'Ranked by value score: referrals, reply speed, calls, warmth.', leader: top });
+    const top = [...s.L].filter(p => p.score > 0 || p.refs > 0).sort((a, b) => b.refs - a.refs || b.score - a.score).slice(0, 8);
+    if (top.length) ref.push({ title: 'Your most valuable people', sub: 'Ranked by referrals given, then value score (reply speed, calls, warmth).', leader: top });
     const withJobs = co.map(g => ({ ...g, jobs: jobsAt(g.k) })).filter(g => g.jobs.length);
     if (withJobs.length) ref.push({ title: 'Outreach where you want to work', sub: 'Companies on your job board, by people you messaged there.', rows: withJobs.sort((a, b) => b.n - a.n).slice(0, 10).map(g => ({ label: g.k, value: g.n, text: String(g.n), small: `${g.g} replied · ${plural(g.r, 'referral')} · ${[...new Set(g.jobs.map(j => colName(j.col)))].join(', ')}`, tip: `${g.k}: ${g.n} people, ${g.jobs.length} jobs` })) });
     // Effort and timing
@@ -469,7 +469,7 @@
       ${avg ? `<div class="nx-legend"><span class="nx-dash"></span>Your average, ${pct(Math.round(c.avg * 1000), 1000)}${rows.some(r => r.thin) ? ' · faded rows have fewer than 3 people' : ''}</div>` : ''}`;
   }
   function leader(c) {
-    return `<ol class="nx-lead">${c.leader.map((p, i) => `<li onclick="NX.edit(${p.row})" title="Open ${esc(p.Name)}"><span class="nx-rank">${i + 1}</span>${av(p.Name)}<span class="nx-who"><b>${esc(p.Name)}</b><small class="m">${esc([p.Role, p.Company].filter(Boolean).join(' · '))}</small></span><span class="nx-chip nx-${esc(p.stage.replace(' ', ''))}">${esc(p.stage)}</span><span class="nx-refs">${p.refs ? `${p.refs} ref${p.refs > 1 ? 's' : ''}` : ''}</span><span class="nx-score"><b>${p.score}</b><small class="m">value</small></span></li>`).join('')}</ol>`;
+    return `<ol class="nx-lead">${c.leader.map((p, i) => `<li onclick="NX.edit(${p.row})" title="Open ${esc(p.Name)}"><span class="nx-rank">${i + 1}</span>${av(p.Name)}<span class="nx-who"><b>${esc(p.Name)}</b><small class="m">${esc([p.Role, p.Company].filter(Boolean).join(' · '))}</small></span><span class="nx-chip nx-${esc(p.stage.replace(' ', ''))}">${esc(p.stage)}</span><span class="nx-refs">${p.refs ? `<b>${p.refs}</b> referral${p.refs > 1 ? 's' : ''}` : ''}</span><span class="nx-score"><b>${p.score}</b><small class="m">value</small></span></li>`).join('')}</ol>`;
   }
   const card = (c, big) => `<section class="nx-cc${big ? ' big' : ''}"><header><h3>${esc(c.title)}</h3><p class="m">${esc(c.sub)}</p></header>${c.leader ? leader(c) : bars(c)}</section>`;
   function hero(s, f) {

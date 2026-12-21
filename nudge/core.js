@@ -282,7 +282,8 @@ const Tracker = (() => {
   function derive(p, S, T, today) {
     const Y = (h) => yes(p[h]);
     const n = (h) => (typeof p[h] === 'number' ? p[h] : 0);
-    const refs = typeof p.Referrals === 'number' ? p.Referrals : yes(p.Referrals) ? 1 : (parseInt(p.Referrals, 10) || 0);
+    const refNum = /\d+/.exec(String(p.Referrals ?? '')); // "13", "Yes (2)", "2 referrals" all read as the number
+    const refs = typeof p.Referrals === 'number' ? p.Referrals : refNum ? +refNum[0] : /^\s*y/i.test(String(p.Referrals ?? '')) || yes(p.Referrals) ? 1 : 0;
     const fs = (Y('Nudge 1 sent?') ? 1 : 0) + (Y('Nudge 2 sent?') ? 1 : 0) + (Y('Nudge 3 sent?') ? 1 : 0);
     const sent = n('Date sent'), cd = n('Connected date');
     const dtc = sent && cd ? Math.max(0, cd - sent) : null;

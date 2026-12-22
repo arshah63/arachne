@@ -348,7 +348,7 @@
     const li = typeof p['LinkedIn URL'] === 'string' && /^https:\/\//.test(p['LinkedIn URL']) ? ` · <a href="${esc(p['LinkedIn URL'])}" target="_blank" rel="noopener">LinkedIn ↗</a>` : '';
     const when = p.status === 'Late' ? `${p.overdue} day${p.overdue === 1 ? '' : 's'} late` : p.status === 'Today' ? 'Due today' : `Due ${fmt(p.next)}`;
     const last = p.last ? `last touch ${fmt(p.last)}` : 'no dates on file yet';
-    const main = p.stage === 'Waiting'
+    const main = p.stage === 'Waiting' || p.stage === 'Accepted'
       ? `<button class="p" onclick="NX.act(${p.row},'nudge')">Sent ${p.fs === 2 ? 'last nudge' : 'nudge #' + (p.fs + 1)}</button><button onclick="NX.act(${p.row},'green')">They replied</button>`
       : `<button class="p" onclick="NX.act(${p.row},'checkin')">Checked in</button><button onclick="NX.act(${p.row},'ref')">+1 referral</button>`;
     return `<div class="nx-card nx-${esc(p.status.replace(' ', ''))}"><div style="flex:1;min-width:0">
@@ -462,7 +462,7 @@
   function people() {
     const r = rows();
     return `<main><div class="bar" style="padding:8px 0 12px"><input id="nx-q" placeholder="🔍 Search name, company, notes" value="${esc(N.pq)}" oninput="NX.pq(this.value)" style="flex:1;max-width:340px">
-      <select onchange="NX.pf('pstage',this.value)"><option value="">Every stage</option>${['Waiting', 'Replied', 'Referrer', 'Gone quiet', 'Paused'].map(s => `<option ${s === N.pstage ? 'selected' : ''}>${s}</option>`).join('')}</select>
+      <select onchange="NX.pf('pstage',this.value)"><option value="">Every stage</option>${['Waiting', 'Accepted', 'Replied', 'Referrer', 'Gone quiet', 'Paused'].map(s => `<option ${s === N.pstage ? 'selected' : ''}>${s}</option>`).join('')}</select>
       <select onchange="NX.pf('psort',this.value)">${[['next', 'Next nudge'], ['refs', 'Referrals'], ['warmth', 'Warmth'], ['score', 'Value score'], ['name', 'Name'], ['company', 'Company']].map(o => `<option value="${o[0]}" ${N.psort === o[0] ? 'selected' : ''}>Sort: ${o[1]}</option>`).join('')}</select>
       <span class="m" id="nx-count">${r.n} of ${N.data.list.length}</span></div>
       <div class="scr box" style="padding:6px 12px"><table width="100%" class="nx-t"><thead><tr><th>Name</th><th>Company</th>${N.hasTiers ? '<th>Tier</th>' : ''}<th>Stage</th><th>Next nudge</th><th class="nx-num">Nudges</th><th class="nx-num">Warmth</th><th class="nx-num">Referrals</th><th class="nx-num">Value</th></tr></thead><tbody id="nx-body">${r.html}</tbody></table></div></main>`;
@@ -533,7 +533,8 @@
     const d = L.map(p => p.dtc).filter(x => x !== null).sort((a, b) => a - b);
     const med = d.length ? (d.length % 2 ? d[(d.length - 1) / 2] : (d[d.length / 2 - 1] + d[d.length / 2]) / 2) : null;
     const group = (key, min = 1) => { const m = new Map(); for (const p of L) { const k = key(p); if (!k) continue; const g = m.get(k) || { k, n: 0, g: 0, r: 0 }; g.n++; if (p.green || p.refs > 0) g.g++; g.r += p.refs; m.set(k, g); } return [...m.values()].filter(g => g.n >= min); };
-    return { L, n, green, refs, referrers, d, med, group, avg: n ? green / n : 0 };
+    const acc = L.filter(p => p.accepted || p.refs > 0).length, hasAcc = !!N.data.col['Accepted?'];
+    return { L, n, green, refs, referrers, d, med, group, acc, hasAcc, avg: n ? green / n : 0 };
   }
   // Rate rows: groups with fewer than 3 people sink to the bottom and are drawn faded.
   const rateRows = groups => groups.sort((a, b) => (b.n >= 3) - (a.n >= 3) || b.g / b.n - a.g / a.n || b.n - a.n)
@@ -546,6 +547,13 @@
     const who = [];
     const rel = s.group(p => p.Relation || null);
     if (rel.length) who.push(rate('By how you know them', 'Share of people who replied, by relation.', rel)); else unlock.push('Fill in Relation (Alumni, Cold, Warm intro…) to see who replies most.');
+    if (s.hasAcc) {
+      const ag = new Map(); for (const p of s.L) { const k = p.Relation || 'No relation'; const g = ag.get(k) || { k, n: 0, a: 0, r: 0 }; g.n++; if (p.accepted || p.refs) { g.a++; if (p.green || p.refs) g.r++; } ag.set(k, g); }
+      const rows = [...ag.values()].filter(g => g.a).sort((x, y) => (y.a >= 3) - (x.a >= 3) || (x.a - x.r) / x.a - (y.a - y.r) / y.a)
+        .map(g => ({ label: g.k, value: (g.a - g.r) / g.a, text: pct(g.a - g.r, g.a), small: `${g.a - g.r} of ${g.a} accepted but never replied`, thin: g.a < 3, tip: `${g.k}: ${g.a} accepted your request, ${g.a - g.r} of them haven't replied` }));
+      const silent = s.acc - s.green;
+      if (rows.length) who.push({ title: 'Accepted but went silent', sub: `${silent} of ${s.acc} people who accepted haven't replied. Lower is better.`, low: true, max: 1, rows });
+    }
     const co = s.group(p => p.Company || null), coG = co.filter(g => g.n >= 3);
     if (coG.length) who.push({ ...rate('By company', 'Companies where you messaged 3 or more people.', coG), rows: rateRows(coG).slice(0, 10) });
     const tier = s.group(p => p.tier || null);
@@ -605,7 +613,7 @@
     const step = (n, label, w) => `<div class="nx-step"><b>${n}</b><span>${label}</span><i style="width:${s.n ? Math.max(2, (100 * w) / s.n).toFixed(1) : 0}%"></i></div>`;
     const arrow = (a, b) => `<div class="nx-arr"><span>${pct(a, b)}</span></div>`;
     return `<div class="nx-hero"><div class="nx-hl">${N.presenting ? '' : `<button class="nx-pres" onclick="NX.present(0)">▶ Present</button>`}<div class="nx-eyebrow">What's working · ${esc(new Date().toLocaleDateString(undefined, { month: 'long', day: 'numeric' }))}</div><h1>${esc(f.head)}</h1><p>${esc(f.act)}</p></div>
-      <div class="nx-funnel">${step(s.n, 'messaged', s.n)}${arrow(s.green, s.n)}${step(s.green, 'replied', s.green)}${arrow(s.referrers, s.green)}${step(s.referrers, 'referred you', s.referrers)}
+      <div class="nx-funnel">${step(s.n, 'messaged', s.n)}${s.hasAcc ? arrow(s.acc, s.n) + step(s.acc, 'accepted', s.acc) + arrow(s.green, s.acc) : arrow(s.green, s.n)}${step(s.green, 'replied', s.green)}${arrow(s.referrers, s.green)}${step(s.referrers, 'referred you', s.referrers)}
         <div class="nx-side"><div><b>${s.refs}</b><span>referrals in hand</span></div><div><b>${s.med === null ? '–' : s.med}</b><span>${s.med === null ? 'median days to reply (needs dates)' : 'median days to reply'}</span></div></div></div></div>`;
   }
   const sectionHTML = (sec, i) => `<div class="nx-sec"><div class="nx-sh"><span class="nx-num">${p2(i + 1)}</span><h2>${esc(sec.title)}</h2></div>
@@ -672,7 +680,7 @@
   }
 
   // ---------- Contacts: everyone in one place (Excel tracker people + contacts saved inside jobs) ----------
-  const C = { q: '', src: '', stage: '', sort: 'value', group: false };
+  const C = { q: '', src: '', stage: '', sort: 'value', group: false, web: true };
   function allContacts() {
     const list = [], byName = new Map();
     for (const p of (N.data ? N.data.list : [])) {
@@ -710,10 +718,56 @@
   function cBody() {
     const l = cFiltered();
     if (!l.length) return `<div class="empty" style="grid-column:1/-1"><b>No one matches.</b><p class="m">${N.data || S.jobs.some(j => (j.contacts || []).length) ? 'Try a different search or filter.' : 'Connect your Excel tracker on the Nudge page, or add contacts inside a job.'}</p></div>`;
+    if (C.web) return webHTML(l);
     if (!C.group) return l.slice(0, 400).map(cCard).join('');
     const g = new Map(); for (const c of l) { const k = c.company || 'No company'; if (!g.has(k)) g.set(k, []); g.get(k).push(c); }
     return [...g].sort((a, b) => b[1].length - a[1].length || a[0].localeCompare(b[0])).map(([k, cs]) => { const nj = k === 'No company' ? 0 : jobsAt(k).length, r = cs.reduce((t, c) => t + c.refs, 0);
       return `<div class="nxc-co"><h3>${esc(k)}</h3><span class="m">${cs.length} ${cs.length === 1 ? 'person' : 'people'}${r ? ` · ${r} referral${r > 1 ? 's' : ''}` : ''}${nj ? ` · <a href="#" onclick="view='board';q=${esc(JSON.stringify(k.toLowerCase()))};render();return false">${nj} job${nj > 1 ? 's' : ''} on your board</a>` : ''}</span></div>` + cs.map(cCard).join(''); }).join('');
+  }
+  // ---------- Webs: each company is a web; people you reached and jobs you're tracking hang on it ----------
+  const STAGE_COL = { Referrer: '#E0A100', Replied: '#059669', Accepted: '#3B6FE0', Waiting: '#A3AEC2', 'Gone quiet': '#C7CEDB', Paused: '#C7CEDB', 'Job contact': '#7C5CD6' };
+  function webHTML(people) {
+    const m = new Map(), add = (name, k) => { if (!m.has(k)) m.set(k, { name, people: [], jobs: [] }); return m.get(k); };
+    for (const c of people) if (c.company) add(c.company, coKey(c.company)).people.push(c);
+    const allJobs = C.src !== 'tracker' && !C.stage && !C.q.trim(); // filtered: only jobs at the companies shown
+    for (const j of S.jobs) { if (!j.company) continue; if (allJobs) add(j.company, coKey(j.company)).jobs.push(j); else { const g = m.get(coKey(j.company)); if (g) g.jobs.push(j); } }
+    const all = [...m.values()].map(g => ({ ...g, n: g.people.length + g.jobs.length, refs: g.people.reduce((t, c) => t + c.refs, 0) })).sort((a, b) => b.n - a.n || b.refs - a.refs || a.name.localeCompare(b.name));
+    if (!all.length) return `<div class="empty" style="grid-column:1/-1"><b>No companies to draw yet.</b><p class="m">Add people to your tracker or jobs to your board.</p></div>`;
+    const list = all.slice(0, 40), rest = all.length - list.length;
+    // place webs biggest first on an outward spiral, so the big ones sit in the middle
+    const placed = [];
+    for (const g of list) {
+      g.r = 22 + 13 * Math.sqrt(g.n); const need = g.r + 26;
+      if (!placed.length) { g.x = 0; g.y = 0; placed.push(g); continue; }
+      for (let t = 0; ; t += 0.08) {
+        const d = 6 * t, x = d * Math.cos(t) * 1.35, y = d * Math.sin(t);
+        if (placed.every(o => Math.hypot(o.x - x, o.y - y) >= o.r + 26 + need - 6)) { g.x = x; g.y = y; break; }
+      }
+      placed.push(g);
+    }
+    const pad = 30, x0 = Math.min(...list.map(g => g.x - g.r)) - pad, x1 = Math.max(...list.map(g => g.x + g.r)) + pad, y0 = Math.min(...list.map(g => g.y - g.r)) - pad, y1 = Math.max(...list.map(g => g.y + g.r)) + pad + 26;
+    const f = v => v.toFixed(1);
+    const one = g => {
+      const k = Math.max(6, Math.min(12, g.n)), pt = (i, r) => { const a = -Math.PI / 2 + (i * 2 * Math.PI) / k; return [g.x + r * Math.cos(a), g.y + r * Math.sin(a)]; };
+      const ring = fr => Array.from({ length: k }, (_, i) => pt(i, g.r * fr).map(f).join(',')).join(' ');
+      let svg = Array.from({ length: k }, (_, i) => { const [a, b] = pt(i, g.r); return `<line x1="${f(g.x)}" y1="${f(g.y)}" x2="${f(a)}" y2="${f(b)}"/>`; }).join('');
+      svg += [0.38, 0.7, 1].map(fr => `<polygon points="${ring(fr)}"/>`).join('');
+      const items = [...g.people.map(c => ({ c })), ...g.jobs.map(j => ({ j }))];
+      const dots = items.map((it, i) => {
+        const lvl = [1, 0.7, 0.38][Math.floor(i / k) % 3], [x, y] = pt(i % k + (Math.floor(i / k) % 2 ? 0.5 : 0), g.r * lvl);
+        if (it.c) return `<circle class="nxw-p" cx="${f(x)}" cy="${f(y)}" r="${it.c.refs ? 6 : 4.5}" fill="${STAGE_COL[it.c.stage] || '#A3AEC2'}"><title>${esc(it.c.name)} · ${esc(it.c.stage)}${it.c.refs ? ` · ${it.c.refs} referral${it.c.refs > 1 ? 's' : ''}` : ''}</title></circle>`;
+        const ap = !savedCol(colOf(it.j)) || it.j.applied, s2 = 5;
+        return `<rect class="nxw-j${ap ? '' : ' saved'}" x="${f(x - s2)}" y="${f(y - s2)}" width="${s2 * 2}" height="${s2 * 2}" rx="1.5" transform="rotate(45 ${f(x)} ${f(y)})"><title>${esc(it.j.title || 'Job')} · ${esc(colName(it.j.col))}</title></rect>`;
+      }).join('');
+      const label = g.name.length > 22 ? g.name.slice(0, 21) + '…' : g.name;
+      return `<g class="nxw-g" onclick="NX.cweb(${esc(JSON.stringify(g.name))})"><title>${esc(g.name)}: ${g.people.length} ${g.people.length === 1 ? 'person' : 'people'}, ${g.jobs.length} job${g.jobs.length === 1 ? '' : 's'}${g.refs ? `, ${g.refs} referral${g.refs > 1 ? 's' : ''}` : ''}. Click to see them.</title>
+        <circle class="nxw-hit" cx="${f(g.x)}" cy="${f(g.y)}" r="${f(g.r + 8)}"/><g class="nxw-web">${svg}</g><circle class="nxw-hub" cx="${f(g.x)}" cy="${f(g.y)}" r="3"/>${dots}
+        <text x="${f(g.x)}" y="${f(g.y + g.r + 17)}" class="nxw-t">${esc(label)}</text><text x="${f(g.x)}" y="${f(g.y + g.r + 30)}" class="nxw-s">${[g.people.length ? `${g.people.length} ${g.people.length === 1 ? 'person' : 'people'}` : '', g.jobs.length ? `${g.jobs.length} job${g.jobs.length > 1 ? 's' : ''}` : ''].filter(Boolean).join(' · ')}</text></g>`;
+    };
+    const legend = [['Referrer', 'Referred you'], ['Replied', 'Replied'], ['Accepted', 'Accepted, no reply'], ['Waiting', 'Waiting']].map(([k, l]) => `<span><i style="background:${STAGE_COL[k]}"></i>${l}</span>`).join('') + '<span><i class="j"></i>Job applied</span><span><i class="j saved"></i>Job saved</span>';
+    return `<div class="nxw" style="grid-column:1/-1"><div class="nxw-leg">${legend}<span class="m" style="margin-left:auto">Bigger web = more people and jobs. Click one to see who's there.</span></div>
+      <svg viewBox="${f(x0)} ${f(y0)} ${f(x1 - x0)} ${f(y1 - y0)}" class="nxw-svg" style="max-height:${Math.max(420, Math.min(1400, y1 - y0))}px">${list.map(one).join('')}</svg>
+      ${rest ? `<p class="m" style="text-align:center">${rest} smaller compan${rest === 1 ? 'y' : 'ies'} not drawn. Search or use Cards to see them.</p>` : ''}</div>`;
   }
   function contacts() {
     overlay();
@@ -721,12 +775,12 @@
     const seg = (k, opts) => `<span class="nxc-seg">${opts.map(([v, l]) => `<button class="${C[k] === v ? 'on' : ''}" onclick="NX.cset('${k}',${JSON.stringify(v).replace(/"/g, '&quot;')})">${l}</button>`).join('')}</span>`;
     const note = api() && N.mode !== 'ready' ? `<div class="sub" style="margin:0 24px 14px">Connect your Excel tracker on the <a href="#" onclick="NX.show('today');return false">Nudge</a> page to see everyone you've reached out to here.</div>` : '';
     return `<div class="nxc-top"><h2>Contacts</h2>${N.mode === 'ready' ? `<button class="p" onclick="NX.edit()">＋ Add someone</button>` : ''}</div>
-      <div class="nxc-stats">${[[n, 'people'], [rep, 'replied'], [refs, 'referrals'], [cos, 'companies'], [tr, 'from your tracker']].map(x => `<div class="nxc-stat"><b>${x[0]}</b><span>${x[1]}</span></div>`).join('')}</div>${note}
+      <div class="nxc-stats">${[[n, 'people'], ...(N.data && N.data.col['Accepted?'] ? [[all.filter(c => c.stage === 'Accepted').length, 'accepted, no reply']] : []), [rep, 'replied'], [refs, 'referrals'], [cos, 'companies'], [tr, 'from your tracker']].map(x => `<div class="nxc-stat"><b>${x[0]}</b><span>${x[1]}</span></div>`).join('')}</div>${note}
       <div class="nxc-bar"><input id="nxc-q" placeholder="🔍 Search name, company, role, notes" value="${esc(C.q)}" oninput="NX.cq(this.value)">
         ${seg('src', [['', 'Everyone'], ['tracker', 'Tracker'], ['jobs', 'Linked to jobs']])}
-        <select onchange="NX.cset('stage',this.value)"><option value="">Every stage</option>${['Waiting', 'Replied', 'Referrer', 'Gone quiet', 'Paused', 'Job contact'].map(x => `<option ${C.stage === x ? 'selected' : ''}>${x}</option>`).join('')}</select>
+        <select onchange="NX.cset('stage',this.value)"><option value="">Every stage</option>${['Waiting', 'Accepted', 'Replied', 'Referrer', 'Gone quiet', 'Paused', 'Job contact'].map(x => `<option ${C.stage === x ? 'selected' : ''}>${x}</option>`).join('')}</select>
         <select onchange="NX.cset('sort',this.value)">${[['value', 'Most valuable'], ['recent', 'Recently in touch'], ['warmth', 'Warmest'], ['name', 'Name'], ['company', 'Company']].map(o => `<option value="${o[0]}" ${C.sort === o[0] ? 'selected' : ''}>Sort: ${o[1]}</option>`).join('')}</select>
-        ${seg('group', [[false, 'Cards'], [true, 'By company']])}<span class="m" id="nxc-n">${cFiltered().length} shown</span></div>
+        <span class="nxc-seg">${[['web', '🕸 Webs'], ['cards', 'Cards'], ['company', 'By company']].map(([v, l]) => `<button class="${(C.web ? 'web' : C.group ? 'company' : 'cards') === v ? 'on' : ''}" onclick="NX.cview('${v}')">${l}</button>`).join('')}</span><span class="m" id="nxc-n">${cFiltered().length} shown</span></div>
       <div class="nxc-grid" id="nxc-body">${cBody()}</div>`;
   }
 
@@ -735,6 +789,8 @@
     show, act, edit, saveEdit, undo, redo, present, endPresent, restore, pq,
     contacts, cq: v => { C.q = v; const b = el('nxc-body'); if (b) b.innerHTML = cBody(); const n = el('nxc-n'); if (n) n.textContent = cFiltered().length + ' shown'; },
     cset: (k, v) => { C[k] = v; render(); },
+    cview: v => { C.web = v === 'web'; C.group = v === 'company'; render(); },
+    cweb: name => { C.web = false; C.group = true; C.q = name; render(); scrollTo(0, 0); },
     job: jobAct, cleanup, cleanGo, only: k => { N.show = k; render(); },
     peopleCount: () => (N.data ? N.data.list.length : 0),
     canUndo: () => N.undo.length > 0, canRedo: () => N.redo.length > 0,

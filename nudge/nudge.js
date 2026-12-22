@@ -379,7 +379,7 @@
     if (!N.found) { if (!N.finding) { N.finding = true; api().find().then(f => { N.found = f; N.finding = false; refresh(); }).catch(() => { N.found = []; N.finding = false; refresh(); }); } return `<p class="m">Looking for your tracker workbook…</p>`; }
     const f = N.found;
     return `<div class="box"><b>Connect your outreach tracker</b>
-      <p class="m">Nudge reads and writes your Excel tracker directly. Excel stays the master copy: Arachne changes only the cells you log here, and saves a backup copy of the file in Arachne's own folder before editing (not in OneDrive).</p>
+      <p class="m">Nudge reads and writes your Excel tracker directly. Excel stays the master copy: Arachne changes only the cells you log here, and keeps one backup copy of the file in Arachne's own folder (not in OneDrive).</p>
       ${f.length ? f.map((x, i) => `<div class="nx-card"><div style="flex:1;min-width:0"><b>${esc(base(x.path))}</b><div class="m">${esc(x.where)} · ${esc(x.path)}</div></div><button class="p" onclick="NX.use(${i})">Use this one</button></div>`).join('')
         : `<p class="m">No tracker workbook found in OneDrive, Desktop, Documents or Downloads. Use Choose a file… to pick it.</p>`}
       <div class="ra"><button ${f.length ? '' : 'class="p"'} onclick="NX.choose()">Choose a file…</button><button onclick="NX.rescan()">Look again</button></div></div>`;
@@ -709,20 +709,20 @@
     return `<main><div class="two"><div class="box"><div class="mh"><b>Undo</b><span class="ra" style="margin:0"><button onclick="NX.undo()" ${N.undo.length ? '' : 'disabled'}>Undo last</button><button onclick="NX.redo()" ${N.redo.length ? '' : 'disabled'}>Redo</button></span></div>
       <p class="m">Every change this page made this session, to the tracker or the job board. Ctrl/Cmd+Z works too while you're on Nudge. Changes you make in Excel are undone in Excel.</p>
       ${N.undo.length ? [...N.undo].reverse().map(o => `<div class="nx-card"><div style="flex:1"><b>${esc(o.label)}</b><div class="m">${ago(o.at)} · ${o.job ? 'job board' : `${o.after.length} cell${o.after.length > 1 ? 's' : ''}`}</div></div></div>`).join('') : '<p class="m">No changes yet this session.</p>'}</div>
-      <div class="box"><div class="mh"><b>Saved versions</b><span class="ra" style="margin:0"><button onclick="NX.snapNow()">Save a version now</button><button onclick="desk.nx.folder()">Show folder</button></span></div>
-      <p class="m">A copy of the whole workbook is saved before edits, at most every 10 minutes, in a folder next to your tracker. Restoring saves the current file first, so it can be undone too.</p>
-      ${N.vers === null ? '<p class="m">Loading…</p>' : vs.length ? vs.slice(0, 60).map((v, i) => `<div class="nx-card"><div style="flex:1;min-width:0"><b>${esc(new Date(v.when).toLocaleString(undefined, { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }))}</b><div class="m">${esc(v.name)}</div></div><button onclick="NX.openVer(${i})">Open</button><button id="nx-rs${i}" onclick="NX.restore(${i})">Restore</button></div>`).join('') : '<p class="m">No saved versions yet. The first one appears the moment this page changes something.</p>'}
+      <div class="box"><div class="mh"><b>Backup</b><span class="ra" style="margin:0"><button onclick="NX.snapNow()">Back up now</button><button onclick="desk.nx.folder()">Show folder</button></span></div>
+      <p class="m">Arachne keeps one backup of your tracker in its own folder (not in OneDrive). It's refreshed before Arachne edits the file, at most every 10 minutes, so it's your workbook from just before Arachne's latest changes. Restoring swaps the two, so restoring again puts things back.</p>
+      ${N.vers === null ? '<p class="m">Loading…</p>' : vs.length ? `<div class="nx-card"><div style="flex:1;min-width:0"><b>Backed up ${esc(new Date(vs[0].when).toLocaleString(undefined, { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }))}</b><div class="m">${esc(vs[0].name)}</div></div><button onclick="NX.openVer(0)">Open</button><button id="nx-rs0" onclick="NX.restore(0)">Restore</button></div>` : '<p class="m">No backup yet. It appears the first time Arachne changes the file, or click Back up now.</p>'}
       <p class="m" style="margin-top:12px">Tracker: ${esc(N.path)} <button class="g" onclick="NX.choose()">Use a different file…</button></p></div></div></main>`;
   }
   function restore(i) {
     const v = (N.vers || [])[i], b = el('nx-rs' + i); if (!v || !b) return;
-    if (b.dataset.sure !== '1') { b.dataset.sure = '1'; b.textContent = 'Replace current file?'; b.classList.add('p'); return; }
+    if (b.dataset.sure !== '1') { b.dataset.sure = '1'; b.textContent = 'Swap backup in?'; b.classList.add('p'); return; }
     queue(async () => {
       const s = await api().stat(); N.locked = s && s.locked; if (!writable()) return;
       N.writing = true; let ok; try { ok = await api().restore(v.name); } finally { N.writing = false; }
       if (!ok) { toast("Couldn't restore that version."); return; }
       N.undo = []; N.redo = []; N.vers = null;
-      await load(); toast(`Rolled back to ${new Date(v.when).toLocaleString()}. The file from just before is saved as a version too.`);
+      await load(); toast(`Restored the backup from ${new Date(v.when).toLocaleString()}. Your file from just before is now the backup, so Restore again undoes this.`);
     });
   }
 
@@ -906,7 +906,7 @@
     choose: async () => { const p = await api().pick(); if (p) { N.path = p; N.undo = []; N.redo = []; N.vers = null; N.mode = 'boot'; render(); await load(); poll(); reminders(); } },
     use: async i => { const f = (N.found || [])[i]; if (f && await api().use(f.path)) { N.path = f.path; N.mode = 'boot'; render(); await load(); poll(); reminders(); } },
     rescan: () => { N.found = null; render(); },
-    snapNow: async () => { await snapshot(true); N.vers = null; toast('Saved a version.'); render(); },
+    snapNow: async () => { await snapshot(true); N.vers = null; toast('Backup updated.'); render(); },
     openVer: i => { const v = (N.vers || [])[i]; if (v) api().open(v.name); }
   };
   boot().catch(e => { N.mode = 'error'; N.err = e.message || String(e); });

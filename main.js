@@ -226,35 +226,25 @@ ipcMain.handle('read-url', (e, url) => readUrl(url));
 ipcMain.handle('read-url-signin', (e, url) => signInThenRead(url));
 
 // ---- Follow-ups (Nudge): your Excel outreach tracker stays the master copy.
-// The page only ever touches the one .xlsx you picked. Backup copies live in Arachne's own data folder, not next to
-// the workbook, so OneDrive doesn't sync dozens of copies. (Copies made by older builds next to the file still show.)
+// The page only ever touches the one .xlsx you picked, plus ONE backup copy of it kept in Arachne's own data folder
+// (not in OneDrive). The backup is refreshed before Arachne edits the file, at most every 10 minutes, so it is
+// the workbook as it was before Arachne's latest changes. Copies made by older builds are left where they are.
 const NCFG = path.join(dir, 'followups.json');
 const nPath = () => { try { return JSON.parse(fs.readFileSync(NCFG, 'utf8')).path || null; } catch (e) { return null; } };
 const nSetPath = p => { fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(NCFG, JSON.stringify({ path: p })); };
 const nStem = p => path.basename(p).replace(/\.xlsx$/i, '');
-const nVdirOld = p => path.join(path.dirname(p), nStem(p) + ' versions');
-const nVdir = p => path.join(dir, 'tracker versions', nStem(p) + ' ' + require('crypto').createHash('sha1').update(path.resolve(p)).digest('hex').slice(0, 8));
-const KEEP_VERSIONS = 50;
+const nVdir = p => path.join(dir, 'tracker backup', require('crypto').createHash('sha1').update(path.resolve(p)).digest('hex').slice(0, 8));
+const nBak = p => path.join(nVdir(p), nStem(p) + ' (backup).xlsx');
 const nLocked = p => { try { const b = path.basename(p); return fs.readdirSync(path.dirname(p)).some(n => n.startsWith('~$') && (n.slice(2) === b || b.endsWith(n.slice(2)))); } catch (e) { return false; } };
 const nOk = p => typeof p === 'string' && /\.xlsx$/i.test(p) && fs.existsSync(p);
-const pad = n => String(n).padStart(2, '0');
-function nSnap(p) {
-  const d = new Date(), v = nVdir(p);
-  const name = `${nStem(p)} ${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}.${pad(d.getMinutes())}.${pad(d.getSeconds())}.xlsx`;
-  fs.mkdirSync(v, { recursive: true });
-  fs.copyFileSync(p, path.join(v, name));
-  const old = nVersions(p).filter(o => o.dir === v).slice(KEEP_VERSIONS); // keep the newest 50; older ones go to the Trash, not deleted
-  for (const o of old) shell.trashItem(path.join(v, o.name)).catch(() => {});
-  return name;
+function nSnap(p) { // replace the one backup with the current file (written to a temp file first, so a crash can't leave half a backup)
+  const b = nBak(p), tmp = b + '.tmp';
+  fs.mkdirSync(path.dirname(b), { recursive: true });
+  fs.copyFileSync(p, tmp); fs.renameSync(tmp, b);
+  return path.basename(b);
 }
-function nVersions(p) {
-  const re = /(\d{4})-(\d{2})-(\d{2}) (\d{2})\.(\d{2})\.(\d{2})\.xlsx$/;
-  const out = [];
-  for (const d of [nVdir(p), nVdirOld(p)]) { let es = []; try { es = fs.readdirSync(d); } catch (e) { continue; }
-    for (const n of es) { const m = re.exec(n); if (m && !out.some(o => o.name === n)) out.push({ name: n, dir: d, when: new Date(+m[1], m[2] - 1, +m[3], +m[4], +m[5], +m[6]).getTime() }); } }
-  return out.sort((a, b) => b.when - a.when);
-}
-const nVer = (p, name) => { if (!(typeof name === 'string' && name === path.basename(name) && /\.xlsx$/i.test(name))) return null; const v = nVersions(p).find(o => o.name === name); return v ? path.join(v.dir, name) : null; };
+function nVersions(p) { const b = nBak(p); try { return [{ name: path.basename(b), when: fs.statSync(b).mtimeMs }]; } catch (e) { return []; } }
+const nVer = (p, name) => (name === path.basename(nBak(p)) ? nBak(p) : null);
 
 function nFind() { // look for tracker workbooks (e.g. Job_Tracker.xlsx, Outreach_Tracker.xlsx) in OneDrive, Desktop, Documents, Downloads
   const home = app.getPath('home'), roots = [], found = [], want = /(tracker|outreach|network).*\.xlsx$/i, seen = new Set();
@@ -298,11 +288,11 @@ ipcMain.handle('nx-write', (e, bytes) => {
   return fs.statSync(p).mtimeMs;
 });
 ipcMain.handle('nx-snap', () => { const p = nPath(); return nOk(p) ? nSnap(p) : null; });
-ipcMain.handle('nx-versions', () => { const p = nPath(); return nOk(p) ? nVersions(p).map(({ name, when }) => ({ name, when })) : []; });
+ipcMain.handle('nx-versions', () => { const p = nPath(); return nOk(p) ? nVersions(p) : []; });
 ipcMain.handle('nx-restore', (e, name) => {
   const p = nPath(), v = nOk(p) && nVer(p, name); if (!v || !fs.existsSync(v)) return false;
-  nSnap(p); // the current file becomes a version first, so a restore can be undone
-  fs.copyFileSync(v, p); return true;
+  // swap: the backup becomes the tracker and the tracker becomes the backup, so restoring again undoes it
+  const tmp = p + '.arachne-swap'; fs.copyFileSync(p, tmp); fs.copyFileSync(v, p); fs.renameSync(tmp, v); return true;
 });
 ipcMain.handle('nx-open', async (e, name) => {
   const p = nPath(); if (!nOk(p)) return false;

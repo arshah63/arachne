@@ -792,9 +792,10 @@
         const lvl = [0.86, 0.62, 0.38][Math.floor(i / k) % 3], [x, y] = at(i % k, lvl);
         const lab = esc(it.c ? it.c.name : it.j.title || 'Job'), right = x >= g.x;
         const tag = `<text class="nxw-n" x="${f(x + (right ? 8 : -8))}" y="${f(y + 4)}" text-anchor="${right ? 'start' : 'end'}">${lab}</text>`;
-        if (it.c) return `<g class="nxw-d"><circle class="nxw-p" cx="${f(x)}" cy="${f(y)}" r="${it.c.refs ? 6 : g.small ? 3.5 : 4.5}" fill="${STAGE_COL[it.c.stage] || '#A3AEC2'}"/>${tag}<title>${esc(it.c.name)} · ${esc(it.c.stage)}${it.c.refs ? ` · ${it.c.refs} referral${it.c.refs > 1 ? 's' : ''}` : ''}</title></g>`;
+        const hit = `<circle class="nxw-dh" cx="${f(x)}" cy="${f(y)}" r="9"/>`;
+        if (it.c) return `<g class="nxw-d" onclick="event.stopPropagation();${it.c.kind === 'person' ? `NX.edit(${it.c.p.row})` : `openJob('${it.c.j.id}')`}">${hit}<circle class="nxw-p" cx="${f(x)}" cy="${f(y)}" r="${it.c.refs ? 6 : g.small ? 3.5 : 4.5}" fill="${STAGE_COL[it.c.stage] || '#A3AEC2'}"/>${tag}<title>${esc(it.c.name)} · ${esc(it.c.stage)}${it.c.refs ? ` · ${it.c.refs} referral${it.c.refs > 1 ? 's' : ''}` : ''}. Click to open.</title></g>`;
         const ap = !savedCol(colOf(it.j)) || it.j.applied, s2 = g.small ? 4 : 5;
-        return `<g class="nxw-d"><rect class="nxw-j${ap ? '' : ' saved'}" x="${f(x - s2)}" y="${f(y - s2)}" width="${s2 * 2}" height="${s2 * 2}" rx="1.5" transform="rotate(45 ${f(x)} ${f(y)})"/>${tag}<title>${esc(it.j.title || 'Job')} · ${esc(colName(it.j.col))}</title></g>`;
+        return `<g class="nxw-d" onclick="event.stopPropagation();openJob('${it.j.id}')">${hit}<rect class="nxw-j${ap ? '' : ' saved'}" x="${f(x - s2)}" y="${f(y - s2)}" width="${s2 * 2}" height="${s2 * 2}" rx="1.5" transform="rotate(45 ${f(x)} ${f(y)})"/>${tag}<title>${esc(it.j.title || 'Job')} · ${esc(colName(it.j.col))}. Click to open.</title></g>`;
       }).join('');
       const label = g.name.length > (g.small ? 16 : 22) ? g.name.slice(0, g.small ? 15 : 21) + '…' : g.name;
       const sub = [g.people.length ? `${g.people.length} ${g.people.length === 1 ? 'person' : 'people'}` : '', g.jobs.length ? `${g.jobs.length} job${g.jobs.length > 1 ? 's' : ''}` : '', g.refs ? `${g.refs} referral${g.refs > 1 ? 's' : ''}` : ''].filter(Boolean).join(' · ');

@@ -537,6 +537,8 @@
     if (edits.length) commit(isNew ? `Added ${name}.` : `Saved ${name.split(' ')[0]}.`, uniq(edits));
   }
 
+  // Relations as the charts show them: Alumni and Cold by name; 3rd degree covers every other connection type.
+  const relG = r => { const t = String(r ?? '').trim().toLowerCase(); if (!t) return null; return /alum/.test(t) ? 'Alumni' : /cold/.test(t) ? 'Cold' : '3rd degree'; };
   // ---------- What's working ----------
   function stats() {
     const L = N.data.list, n = L.length;
@@ -556,10 +558,10 @@
     const unlock = [];
     // Who replies
     const who = [];
-    const rel = s.group(p => p.Relation || null);
-    if (rel.length) who.push(rate('By how you know them', 'Share of people who replied, by relation.', rel)); else unlock.push('Fill in Relation (Alumni, Cold, Warm intro…) to see who replies most.');
+    const rel = s.group(p => relG(p.Relation));
+    if (rel.length) who.push(rate('By how you know them', 'Share of people who replied, by relation. Anything other than Alumni or Cold counts as 3rd degree.', rel)); else unlock.push('Fill in Relation (Alumni, Cold, Warm intro…) to see who replies most.');
     if (s.hasAcc) {
-      const ag = new Map(); for (const p of s.L) { const k = p.Relation || 'No relation'; const g = ag.get(k) || { k, n: 0, a: 0, r: 0 }; g.n++; if (p.accepted || p.refs) { g.a++; if (p.green || p.refs) g.r++; } ag.set(k, g); }
+      const ag = new Map(); for (const p of s.L) { const k = relG(p.Relation) || 'No relation'; const g = ag.get(k) || { k, n: 0, a: 0, r: 0 }; g.n++; if (p.accepted || p.refs) { g.a++; if (p.green || p.refs) g.r++; } ag.set(k, g); }
       const rows = [...ag.values()].filter(g => g.a).sort((x, y) => (y.a >= 3) - (x.a >= 3) || (x.a - x.r) / x.a - (y.a - y.r) / y.a)
         .map(g => ({ label: g.k, value: (g.a - g.r) / g.a, text: pct(g.a - g.r, g.a), small: `${g.a - g.r} of ${g.a} accepted but never replied`, thin: g.a < 3, tip: `${g.k}: ${g.a} accepted your request, ${g.a - g.r} of them haven't replied` }));
       const silent = s.acc - s.green;
@@ -570,7 +572,7 @@
     const tier = s.group(p => p.tier || null);
     if (N.hasTiers && tier.length && !tier.every(g => g.k === 'Unrated')) who.push(rate('By company tier', 'Share who replied, by the tier you gave their company.', tier));
     const med = a => { a = [...a].sort((x, y) => x - y); return a.length % 2 ? a[(a.length - 1) / 2] : (a[a.length / 2 - 1] + a[a.length / 2]) / 2; };
-    const sp = new Map(); for (const p of s.L) if (p.dtc !== null && p.Relation) { if (!sp.has(p.Relation)) sp.set(p.Relation, []); sp.get(p.Relation).push(p.dtc); }
+    const sp = new Map(); for (const p of s.L) if (p.dtc !== null && relG(p.Relation)) { const k = relG(p.Relation); if (!sp.has(k)) sp.set(k, []); sp.get(k).push(p.dtc); }
     const spd = [...sp].map(([k, a]) => ({ k, a, m: med(a) })).sort((x, y) => (y.a.length >= 2) - (x.a.length >= 2) || x.m - y.m);
     if (spd.length) who.push({ title: 'Who replies fastest', sub: 'Median days from your request to their first reply, by relation.', low: true, rows: spd.map(g => ({ label: g.k, value: g.m, text: `${+g.m.toFixed(1)}d`, small: `${g.a.length} ${g.a.length === 1 ? 'reply' : 'replies'}`, thin: g.a.length < 2, tip: `${g.k}: median ${+g.m.toFixed(1)} days over ${g.a.length} replies` })) });
     // Where referrals come from
@@ -600,7 +602,7 @@
     return { s, sections, unlock };
   }
   function finding(s) {
-    const rel = s.group(p => p.Relation || null, 5).map(g => ({ ...g, rate: g.g / g.n })).sort((a, b) => b.rate - a.rate);
+    const rel = s.group(p => relG(p.Relation), 5).map(g => ({ ...g, rate: g.g / g.n })).sort((a, b) => b.rate - a.rate);
     if (rel.length >= 2) {
       const [b, w] = [rel[0], rel[rel.length - 1]];
       if (w.rate > 0 && b.rate / w.rate >= 1.5) return { head: `${b.k} reply ${(b.rate / w.rate).toFixed(1).replace('.0', '')}× as often as ${w.k.toLowerCase()} outreach`, act: `${b.g} of ${b.n} ${b.k.toLowerCase()} replied, against ${w.g} of ${w.n} ${w.k.toLowerCase()}. Put more of your next batch into ${b.k.toLowerCase()}.` };

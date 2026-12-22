@@ -68,14 +68,22 @@ mark{background:#FDE68A;color:#000;border-radius:3px}.ok{color:#059669}.no{color
 /* ===== Nudge (follow-ups + job nudges) ===== */
 .nxw{background:var(--card);border:1px solid var(--bd);border-radius:14px;padding:14px 16px}.nxw-svg{width:100%;display:block;margin:6px auto 0}
 .nxw-leg{display:flex;flex-wrap:wrap;gap:14px;align-items:center;font-size:12px;color:var(--mut)}.nxw-leg span{display:inline-flex;align-items:center;gap:6px}.nxw-leg i{width:10px;height:10px;border-radius:50%;display:inline-block}.nxw-leg i.j{border-radius:2px;transform:rotate(45deg);background:#D62839;width:8px;height:8px}.nxw-leg i.j.saved{background:transparent;border:1.6px solid #D62839}
-.nxw-web line,.nxw-web polygon{fill:none;stroke:var(--bl);stroke-opacity:.28;stroke-width:1}.nxw-web polygon:last-child{stroke-opacity:.45}.nxw-hub{fill:var(--bl)}
-.nxw-g{cursor:pointer}.nxw-hit{fill:transparent;transition:fill .15s}.nxw-g:hover .nxw-hit{fill:var(--wash)}.nxw-g:hover .nxw-web line,.nxw-g:hover .nxw-web polygon{stroke-opacity:.7}
+.nxw-g{cursor:pointer;--wc:var(--mut)}.nxw-g.w-gold{--wc:#E0A100}.nxw-g.w-green{--wc:#059669}.nxw-g.w-blue{--wc:#3B6FE0}
+.nxw-web{transform-box:fill-box;transform-origin:center}.nxw-web path{fill:none;stroke:var(--wc);stroke-linecap:round}.nxw-web .sp{stroke-opacity:.5;stroke-width:1}.nxw-web .th{stroke-opacity:.38;stroke-width:.9}.nxw-web .an{stroke-opacity:.25;stroke-width:.8;stroke-dasharray:2 3}
+.nxw-g.w-cold .nxw-web{opacity:.55}.nxw-g.w-cold .nxw-t{fill:var(--mut)}.nxw-hub{fill:var(--wc)}
+.nxw-glow{fill:var(--wc);opacity:0;filter:blur(14px);pointer-events:none}.w-gold .nxw-glow{opacity:.2}.w-green .nxw-glow{opacity:.12}
+.nxw-hit{fill:transparent}.nxw-g:hover .nxw-web{opacity:1;animation:nxsway 2.6s ease-in-out infinite;animation-delay:var(--d)}.nxw-g:hover .nxw-web .th{stroke-opacity:.75}.nxw-g:hover .nxw-web .sp{stroke-opacity:.85}.nxw-g:hover .nxw-glow{opacity:.28}
+@keyframes nxsway{0%,100%{transform:rotate(-1.6deg) translateY(0)}50%{transform:rotate(1.6deg) translateY(1.5px)}}
+.nxw-rip{fill:none;stroke:var(--wc);stroke-width:2;opacity:0;transform-box:fill-box;transform-origin:center;pointer-events:none}.nxw-g.ripple .nxw-rip{animation:nxrip 1.8s ease-out 3}
+@keyframes nxrip{0%{opacity:.8;transform:scale(.5)}100%{opacity:0;transform:scale(1.5)}}
+.nxw-n{font:600 10.5px system-ui,-apple-system,sans-serif;fill:var(--tx);paint-order:stroke;stroke:var(--card);stroke-width:3px;opacity:0;transition:opacity .15s;pointer-events:none}.nxw-d:hover .nxw-n,.nxw-g.few:hover .nxw-n{opacity:1}.nxw-d:hover circle,.nxw-d:hover rect{stroke-width:2.5}
+@media (prefers-reduced-motion:reduce){.nxw-g:hover .nxw-web,.nxw-g.ripple .nxw-rip{animation:none}}
 .nxw-p{stroke:var(--card);stroke-width:1.5}.nxw-j{fill:#D62839;stroke:var(--card);stroke-width:1.2}.nxw-j.saved{fill:var(--card);stroke:#D62839;stroke-width:1.6}
-.nxw-t{font:600 12.5px system-ui,-apple-system,sans-serif;fill:var(--tx);text-anchor:middle}.nxw-s{font:11px system-ui,-apple-system,sans-serif;fill:var(--mut);text-anchor:middle}
+.nxw-t{font:600 12.5px system-ui,-apple-system,sans-serif;fill:var(--tx);text-anchor:middle}.nxw-g.sm .nxw-t{font-size:10.5px;font-weight:500}.nxw-s{font:11px system-ui,-apple-system,sans-serif;fill:var(--mut);text-anchor:middle}
 
 .nxc-top{display:flex;flex-wrap:wrap;gap:10px;align-items:center;padding:22px 24px 6px}.nxc-top h2{font-family:var(--serif);font-size:24px;margin:0 12px 0 0}
 .nxc-stats{display:flex;gap:8px;flex-wrap:wrap;padding:4px 24px 14px}.nxc-stat{background:var(--card);border:1px solid var(--bd);border-radius:10px;padding:8px 14px;display:flex;gap:8px;align-items:baseline}.nxc-stat b{font-family:var(--serif);font-size:20px}.nxc-stat span{font-size:12px;color:var(--mut)}
-.nxc-bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:0 24px 14px}.nxc-bar input{flex:1;min-width:220px;max-width:380px}
+.nxc-bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:0 24px 14px}.nxc-bar input{flex:1;min-width:180px;max-width:300px}.nxc-bar select{max-width:170px}
 .nxc-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(290px,1fr));gap:14px;padding:0 24px 40px}
 .nxc-card{position:relative;background:var(--card);border:1px solid var(--bd);border-radius:12px;padding:16px 16px 14px;cursor:pointer;display:flex;flex-direction:column;gap:10px;transition:border-color .15s,box-shadow .15s,transform .15s}.nxc-card:hover{border-color:var(--bl2);box-shadow:var(--shh);transform:translateY(-1px)}
 .nxc-card.ref{border-top:3px solid #F59E0B}.nxc-card.rep{border-top:3px solid #059669}

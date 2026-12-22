@@ -731,56 +731,95 @@
     for (const c of people) if (c.company) add(c.company, coKey(c.company)).people.push(c);
     const allJobs = C.src !== 'tracker' && !C.stage && !C.q.trim(); // filtered: only jobs at the companies shown
     for (const j of S.jobs) { if (!j.company) continue; if (allJobs) add(j.company, coKey(j.company)).jobs.push(j); else { const g = m.get(coKey(j.company)); if (g) g.jobs.push(j); } }
-    const all = [...m.values()].map(g => ({ ...g, n: g.people.length + g.jobs.length, refs: g.people.reduce((t, c) => t + c.refs, 0) })).sort((a, b) => b.n - a.n || b.refs - a.refs || a.name.localeCompare(b.name));
+    const all = [...m.values()].map(g => {
+      const refs = g.people.reduce((t, c) => t + c.refs, 0), rep = g.people.filter(c => c.stage === 'Replied' || c.refs).length, acc = g.people.filter(c => c.stage === 'Accepted').length;
+      return { ...g, n: g.people.length + g.jobs.length, refs, rep, acc, warm: refs ? 'gold' : rep ? 'green' : acc ? 'blue' : 'cold' };
+    }).sort((a, b) => b.n - a.n || b.refs - a.refs || a.name.localeCompare(b.name));
     if (!all.length) return `<div class="empty" style="grid-column:1/-1"><b>No companies to draw yet.</b><p class="m">Add people to your tracker or jobs to your board.</p></div>`;
-    const list = all.slice(0, 40), rest = all.length - list.length;
-    // place webs biggest first on an outward spiral, so the big ones sit in the middle
+    // Ripple: a company whose replies or referrals went up since you last looked gets one pulse.
+    let seen = {}; try { seen = JSON.parse(store.get('arachne.webs.seen') || '{}'); } catch (e) {}
+    N.rip = N.rip || {}; const now = Date.now();
+    for (const g of all) if (seen[g.name] !== undefined && g.rep + g.refs > seen[g.name]) N.rip[g.name] = now + 6000; // keep the pulse through re-draws
+    const fresh = new Set(all.filter(g => (N.rip[g.name] || 0) > now).map(g => g.name));
+    const nextSeen = {}; for (const g of all) nextSeen[g.name] = g.rep + g.refs; store.set('arachne.webs.seen', JSON.stringify(nextSeen));
+    // Companies with one person or job are small webs around the edge, so the ones that matter stand out.
+    const big = all.filter(g => g.n >= 2).slice(0, 40), small = all.filter(g => g.n < 2).slice(0, 60), rest = all.length - big.length - small.length;
     const placed = [];
-    for (const g of list) {
-      g.r = 22 + 13 * Math.sqrt(g.n); const need = g.r + 26;
+    for (const g of big) {
+      g.r = 24 + 13 * Math.sqrt(g.n); const need = g.r + 30;
       if (!placed.length) { g.x = 0; g.y = 0; placed.push(g); continue; }
-      for (let t = 0; ; t += 0.08) {
-        const d = 6 * t, x = d * Math.cos(t) * 1.35, y = d * Math.sin(t);
-        if (placed.every(o => Math.hypot(o.x - x, o.y - y) >= o.r + 26 + need - 6)) { g.x = x; g.y = y; break; }
+      for (let t = 0; ; t += 0.07) {
+        const d = 6 * t, x = d * Math.cos(t) * 1.4, y = d * Math.sin(t);
+        if (placed.every(o => Math.hypot(o.x - x, o.y - y) >= o.r + 30 + need - 6)) { g.x = x; g.y = y; break; }
       }
       placed.push(g);
     }
-    const pad = 30, x0 = Math.min(...list.map(g => g.x - g.r)) - pad, x1 = Math.max(...list.map(g => g.x + g.r)) + pad, y0 = Math.min(...list.map(g => g.y - g.r)) - pad, y1 = Math.max(...list.map(g => g.y + g.r)) + pad + 26;
+    if (small.length) { // a loose ring (an ellipse, matching the page's shape) just outside the big webs
+      const R = Math.max(80, ...placed.map(o => Math.hypot(o.x / 1.4, o.y) + o.r / 1.2)) + 46;
+      let ring = 0, i = 0;
+      while (i < small.length) {
+        const rr = R + ring * 58, cap = Math.max(8, Math.floor((2 * Math.PI * rr) / 70)), cnt = Math.min(cap, small.length - i);
+        for (let k = 0; k < cnt; k++, i++) { const a = -Math.PI / 2 + (k + (ring % 2) * 0.5) * 2 * Math.PI / cnt, g = small[i]; g.r = 14; g.x = rr * 1.4 * Math.cos(a); g.y = rr * Math.sin(a); g.small = true; }
+        ring++;
+      }
+    }
+    const list = [...big, ...small];
+    const pad = 34, x0 = Math.min(...list.map(g => g.x - g.r)) - pad, x1 = Math.max(...list.map(g => g.x + g.r)) + pad, y0 = Math.min(...list.map(g => g.y - g.r)) - pad, y1 = Math.max(...list.map(g => g.y + g.r)) + pad + 30;
     const f = v => v.toFixed(1);
+    const seed = s => { let h = 2166136261; for (const ch of s) h = Math.imul(h ^ ch.charCodeAt(0), 16777619); return () => ((h = Math.imul(h ^ (h >>> 15), 2246822507) ^ Math.imul(h ^ (h >>> 13), 3266489909)) >>> 0) / 4294967296; };
     const one = g => {
-      const k = Math.max(6, Math.min(12, g.n)), pt = (i, r) => { const a = -Math.PI / 2 + (i * 2 * Math.PI) / k; return [g.x + r * Math.cos(a), g.y + r * Math.sin(a)]; };
-      const ring = fr => Array.from({ length: k }, (_, i) => pt(i, g.r * fr).map(f).join(',')).join(' ');
-      let svg = Array.from({ length: k }, (_, i) => { const [a, b] = pt(i, g.r); return `<line x1="${f(g.x)}" y1="${f(g.y)}" x2="${f(a)}" y2="${f(b)}"/>`; }).join('');
-      svg += [0.38, 0.7, 1].map(fr => `<polygon points="${ring(fr)}"/>`).join('');
+      const rnd = seed(g.name), k = g.small ? 6 : Math.max(7, Math.min(13, g.n + 3)), base = rnd() * Math.PI;
+      // uneven spokes: each a little off its even angle and a little shorter or longer
+      const sp = Array.from({ length: k }, (_, i) => ({ a: base + (i + (rnd() - 0.5) * 0.35) * 2 * Math.PI / k, l: g.r * (0.86 + rnd() * 0.22) }));
+      const at = (i, fr) => { const s = sp[((i % k) + k) % k]; return [g.x + s.l * fr * Math.cos(s.a), g.y + s.l * fr * Math.sin(s.a)]; };
+      let d = sp.map((_, i) => { const [a, b] = at(i, 1); return `M${f(g.x)} ${f(g.y)}L${f(a)} ${f(b)}`; }).join('');
+      // capture spiral: rings of threads that sag toward the hub between spokes
+      const rings = g.small ? [0.45, 0.85] : [0.22, 0.38, 0.54, 0.7, 0.86].slice(g.n > 6 ? 0 : 1);
+      let thr = '';
+      for (const fr of rings) {
+        let p = '';
+        for (let i = 0; i < k; i++) {
+          const [ax, ay] = at(i, fr), [bx, by] = at(i + 1, fr), mx = (ax + bx) / 2, my = (ay + by) / 2, sag = 0.16 + rnd() * 0.08;
+          p += (i ? '' : `M${f(ax)} ${f(ay)}`) + `Q${f(mx + (g.x - mx) * sag)} ${f(my + (g.y - my) * sag)} ${f(bx)} ${f(by)}`;
+        }
+        thr += p;
+      }
+      // a few loose anchor strands running off the outer spokes
+      let anc = '';
+      if (!g.small) for (let i = 0; i < 3; i++) { const s = sp[Math.floor(rnd() * k)], [a, b] = at(sp.indexOf(s), 1), L = 10 + rnd() * 16, aa = s.a + (rnd() - 0.5) * 0.5; anc += `M${f(a)} ${f(b)}L${f(a + L * Math.cos(aa))} ${f(b + L * Math.sin(aa))}`; }
       const items = [...g.people.map(c => ({ c })), ...g.jobs.map(j => ({ j }))];
       const dots = items.map((it, i) => {
-        const lvl = [1, 0.7, 0.38][Math.floor(i / k) % 3], [x, y] = pt(i % k + (Math.floor(i / k) % 2 ? 0.5 : 0), g.r * lvl);
-        if (it.c) return `<circle class="nxw-p" cx="${f(x)}" cy="${f(y)}" r="${it.c.refs ? 6 : 4.5}" fill="${STAGE_COL[it.c.stage] || '#A3AEC2'}"><title>${esc(it.c.name)} · ${esc(it.c.stage)}${it.c.refs ? ` · ${it.c.refs} referral${it.c.refs > 1 ? 's' : ''}` : ''}</title></circle>`;
-        const ap = !savedCol(colOf(it.j)) || it.j.applied, s2 = 5;
-        return `<rect class="nxw-j${ap ? '' : ' saved'}" x="${f(x - s2)}" y="${f(y - s2)}" width="${s2 * 2}" height="${s2 * 2}" rx="1.5" transform="rotate(45 ${f(x)} ${f(y)})"><title>${esc(it.j.title || 'Job')} · ${esc(colName(it.j.col))}</title></rect>`;
+        const lvl = [0.86, 0.62, 0.38][Math.floor(i / k) % 3], [x, y] = at(i % k, lvl);
+        const lab = esc(it.c ? it.c.name : it.j.title || 'Job'), right = x >= g.x;
+        const tag = `<text class="nxw-n" x="${f(x + (right ? 8 : -8))}" y="${f(y + 4)}" text-anchor="${right ? 'start' : 'end'}">${lab}</text>`;
+        if (it.c) return `<g class="nxw-d"><circle class="nxw-p" cx="${f(x)}" cy="${f(y)}" r="${it.c.refs ? 6 : g.small ? 3.5 : 4.5}" fill="${STAGE_COL[it.c.stage] || '#A3AEC2'}"/>${tag}<title>${esc(it.c.name)} · ${esc(it.c.stage)}${it.c.refs ? ` · ${it.c.refs} referral${it.c.refs > 1 ? 's' : ''}` : ''}</title></g>`;
+        const ap = !savedCol(colOf(it.j)) || it.j.applied, s2 = g.small ? 4 : 5;
+        return `<g class="nxw-d"><rect class="nxw-j${ap ? '' : ' saved'}" x="${f(x - s2)}" y="${f(y - s2)}" width="${s2 * 2}" height="${s2 * 2}" rx="1.5" transform="rotate(45 ${f(x)} ${f(y)})"/>${tag}<title>${esc(it.j.title || 'Job')} · ${esc(colName(it.j.col))}</title></g>`;
       }).join('');
-      const label = g.name.length > 22 ? g.name.slice(0, 21) + '…' : g.name;
-      return `<g class="nxw-g" onclick="NX.cweb(${esc(JSON.stringify(g.name))})"><title>${esc(g.name)}: ${g.people.length} ${g.people.length === 1 ? 'person' : 'people'}, ${g.jobs.length} job${g.jobs.length === 1 ? '' : 's'}${g.refs ? `, ${g.refs} referral${g.refs > 1 ? 's' : ''}` : ''}. Click to see them.</title>
-        <circle class="nxw-hit" cx="${f(g.x)}" cy="${f(g.y)}" r="${f(g.r + 8)}"/><g class="nxw-web">${svg}</g><circle class="nxw-hub" cx="${f(g.x)}" cy="${f(g.y)}" r="3"/>${dots}
-        <text x="${f(g.x)}" y="${f(g.y + g.r + 17)}" class="nxw-t">${esc(label)}</text><text x="${f(g.x)}" y="${f(g.y + g.r + 30)}" class="nxw-s">${[g.people.length ? `${g.people.length} ${g.people.length === 1 ? 'person' : 'people'}` : '', g.jobs.length ? `${g.jobs.length} job${g.jobs.length > 1 ? 's' : ''}` : ''].filter(Boolean).join(' · ')}</text></g>`;
+      const label = g.name.length > (g.small ? 16 : 22) ? g.name.slice(0, g.small ? 15 : 21) + '…' : g.name;
+      const sub = [g.people.length ? `${g.people.length} ${g.people.length === 1 ? 'person' : 'people'}` : '', g.jobs.length ? `${g.jobs.length} job${g.jobs.length > 1 ? 's' : ''}` : '', g.refs ? `${g.refs} referral${g.refs > 1 ? 's' : ''}` : ''].filter(Boolean).join(' · ');
+      return `<g class="nxw-g w-${g.warm}${g.small ? ' sm' : ''}${items.length <= 8 ? ' few' : ''}${fresh.has(g.name) ? ' ripple' : ''}" onclick="NX.cweb(${esc(JSON.stringify(g.name))})" style="--d:${f(-rnd() * 4)}s"><title>${esc(g.name)}: ${sub}. Click to see them.</title>
+        <circle class="nxw-hit" cx="${f(g.x)}" cy="${f(g.y)}" r="${f(g.r + 10)}"/><circle class="nxw-glow" cx="${f(g.x)}" cy="${f(g.y)}" r="${f(g.r * 0.95)}"/><circle class="nxw-rip" cx="${f(g.x)}" cy="${f(g.y)}" r="${f(g.r)}"/>
+        <g class="nxw-web"><path class="sp" d="${d}"/><path class="th" d="${thr}"/>${anc ? `<path class="an" d="${anc}"/>` : ''}<circle class="nxw-hub" cx="${f(g.x)}" cy="${f(g.y)}" r="${g.small ? 2 : 3}"/>${dots}</g>
+        <text x="${f(g.x)}" y="${f(g.y + g.r + (g.small ? 12 : 17))}" class="nxw-t">${esc(label)}</text>${g.small ? '' : `<text x="${f(g.x)}" y="${f(g.y + g.r + 30)}" class="nxw-s">${sub}</text>`}</g>`;
     };
     const legend = [['Referrer', 'Referred you'], ['Replied', 'Replied'], ['Accepted', 'Accepted, no reply'], ['Waiting', 'Waiting']].map(([k, l]) => `<span><i style="background:${STAGE_COL[k]}"></i>${l}</span>`).join('') + '<span><i class="j"></i>Job applied</span><span><i class="j saved"></i>Job saved</span>';
-    return `<div class="nxw" style="grid-column:1/-1"><div class="nxw-leg">${legend}<span class="m" style="margin-left:auto">Bigger web = more people and jobs. Click one to see who's there.</span></div>
-      <svg viewBox="${f(x0)} ${f(y0)} ${f(x1 - x0)} ${f(y1 - y0)}" class="nxw-svg" style="max-height:${Math.max(420, Math.min(1400, y1 - y0))}px">${list.map(one).join('')}</svg>
-      ${rest ? `<p class="m" style="text-align:center">${rest} smaller compan${rest === 1 ? 'y' : 'ies'} not drawn. Search or use Cards to see them.</p>` : ''}</div>`;
+    return `<div class="nxw" style="grid-column:1/-1"><div class="nxw-leg">${legend}<span class="m" style="margin-left:auto">Gold: referrals · green: replies · small webs: one person or job. Hover for names.</span></div>
+      <svg viewBox="${f(x0)} ${f(y0)} ${f(x1 - x0)} ${f(y1 - y0)}" class="nxw-svg" style="max-height:${Math.max(460, Math.min(1500, y1 - y0))}px">${list.map(one).join('')}</svg>
+      ${rest ? `<p class="m" style="text-align:center">${rest} more compan${rest === 1 ? 'y' : 'ies'} not drawn. Search or use Cards to see them.</p>` : ''}</div>`;
   }
   function contacts() {
     overlay();
     const all = allContacts(), n = all.length, tr = all.filter(c => c.kind === 'person').length, rep = all.filter(c => c.stage === 'Replied' || c.refs).length, refs = all.reduce((t, c) => t + c.refs, 0), cos = new Set(all.map(c => c.company).filter(Boolean)).size;
     const seg = (k, opts) => `<span class="nxc-seg">${opts.map(([v, l]) => `<button class="${C[k] === v ? 'on' : ''}" onclick="NX.cset('${k}',${JSON.stringify(v).replace(/"/g, '&quot;')})">${l}</button>`).join('')}</span>`;
     const note = api() && N.mode !== 'ready' ? `<div class="sub" style="margin:0 24px 14px">Connect your Excel tracker on the <a href="#" onclick="NX.show('today');return false">Nudge</a> page to see everyone you've reached out to here.</div>` : '';
-    return `<div class="nxc-top"><h2>Network</h2>${N.mode === 'ready' ? `<button class="p" onclick="NX.edit()">＋ Add someone</button>` : ''}</div>
+    return `<div class="nxc-top"><h2>Network</h2>${N.mode === 'ready' ? `<button class="p" onclick="NX.edit()">＋ Add someone</button>` : ''}<span style="flex:1"></span><span class="nxc-seg">${[['web', '🕸 Webs'], ['cards', 'Cards'], ['company', 'By company']].map(([v, l]) => `<button class="${(C.web ? 'web' : C.group ? 'company' : 'cards') === v ? 'on' : ''}" onclick="NX.cview('${v}')">${l}</button>`).join('')}</span></div>
       <div class="nxc-stats">${[[n, 'people'], ...(N.data && N.data.col['Accepted?'] ? [[all.filter(c => c.stage === 'Accepted').length, 'accepted, no reply']] : []), [rep, 'replied'], [refs, 'referrals'], [cos, 'companies'], [tr, 'from your tracker']].map(x => `<div class="nxc-stat"><b>${x[0]}</b><span>${x[1]}</span></div>`).join('')}</div>${note}
       <div class="nxc-bar"><input id="nxc-q" placeholder="🔍 Search name, company, role, notes" value="${esc(C.q)}" oninput="NX.cq(this.value)">
         ${seg('src', [['', 'Everyone'], ['tracker', 'Tracker'], ['jobs', 'Linked to jobs']])}
         <select onchange="NX.cset('stage',this.value)"><option value="">Every stage</option>${['Waiting', 'Accepted', 'Replied', 'Referrer', 'Gone quiet', 'Paused', 'Job contact'].map(x => `<option ${C.stage === x ? 'selected' : ''}>${x}</option>`).join('')}</select>
         <select onchange="NX.cset('sort',this.value)">${[['value', 'Most valuable'], ['recent', 'Recently in touch'], ['warmth', 'Warmest'], ['name', 'Name'], ['company', 'Company']].map(o => `<option value="${o[0]}" ${C.sort === o[0] ? 'selected' : ''}>Sort: ${o[1]}</option>`).join('')}</select>
-        <span class="nxc-seg">${[['web', '🕸 Webs'], ['cards', 'Cards'], ['company', 'By company']].map(([v, l]) => `<button class="${(C.web ? 'web' : C.group ? 'company' : 'cards') === v ? 'on' : ''}" onclick="NX.cview('${v}')">${l}</button>`).join('')}</span><span class="m" id="nxc-n">${cFiltered().length} shown</span></div>
+        <span class="m" id="nxc-n">${cFiltered().length} shown</span></div>
       <div class="nxc-grid" id="nxc-body">${cBody()}</div>`;
   }
 

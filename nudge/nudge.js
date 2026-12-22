@@ -379,7 +379,7 @@
     if (!N.found) { if (!N.finding) { N.finding = true; api().find().then(f => { N.found = f; N.finding = false; refresh(); }).catch(() => { N.found = []; N.finding = false; refresh(); }); } return `<p class="m">Looking for your tracker workbook…</p>`; }
     const f = N.found;
     return `<div class="box"><b>Connect your outreach tracker</b>
-      <p class="m">Nudge reads and writes your Excel tracker directly. Excel stays the master copy: Arachne changes only the cells you log here, and saves a copy of the file into a versions folder next to it before editing.</p>
+      <p class="m">Nudge reads and writes your Excel tracker directly. Excel stays the master copy: Arachne changes only the cells you log here, and saves a backup copy of the file in Arachne's own folder before editing (not in OneDrive).</p>
       ${f.length ? f.map((x, i) => `<div class="nx-card"><div style="flex:1;min-width:0"><b>${esc(base(x.path))}</b><div class="m">${esc(x.where)} · ${esc(x.path)}</div></div><button class="p" onclick="NX.use(${i})">Use this one</button></div>`).join('')
         : `<p class="m">No tracker workbook found in OneDrive, Desktop, Documents or Downloads. Use Choose a file… to pick it.</p>`}
       <div class="ra"><button ${f.length ? '' : 'class="p"'} onclick="NX.choose()">Choose a file…</button><button onclick="NX.rescan()">Look again</button></div></div>`;

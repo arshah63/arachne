@@ -1,0 +1,100 @@
+{
+ "https://boards-api.greenhouse.io/v1/boards/acme/jobs/123?pay_transparency=true": {
+  "title": "Process Engineer",
+  "company_name": "Acme",
+  "location": {
+   "name": "Austin, TX"
+  },
+  "content": "&lt;p&gt;You will do things&lt;/p&gt;",
+  "first_published": "2026-12-01T00:00:00Z",
+  "pay_input_ranges": [
+   {
+    "min_cents": 9000000,
+    "max_cents": 12000000,
+    "currency_type": "USD",
+    "title": "Annual salary"
+   }
+  ],
+  "metadata": [
+   {
+    "name": "Employment Type",
+    "value": "Full-time"
+   }
+  ]
+ },
+ "https://api.lever.co/v0/postings/acme/0f3c3c1e-1111-2222-3333-444455556666": {
+  "text": "Yield Engineer",
+  "categories": {
+   "location": "Boise, ID",
+   "commitment": "Full-time",
+   "team": "Eng"
+  },
+  "workplaceType": "hybrid",
+  "description": "<p>Hi</p>",
+  "lists": [
+   {
+    "text": "Requirements",
+    "content": "<li>BS</li>"
+   }
+  ],
+  "salaryRange": {
+   "min": 100000,
+   "max": 130000,
+   "currency": "USD",
+   "interval": "per-year-salary"
+  },
+  "createdAt": 1764547200000
+ },
+ "https://micron.wd1.myworkdayjobs.com/wday/cxs/micron/External/job/Boise-ID/Process-Engineer_JR123": {
+  "jobPostingInfo": {
+   "title": "Process Engineer",
+   "jobDescription": "<p>Desc</p>",
+   "location": "Boise, ID",
+   "timeType": "Full time",
+   "startDate": "2026-12-10",
+   "remoteType": "On-site"
+  },
+  "hiringOrganization": {
+   "name": "Micron Technology"
+  }
+ },
+ "https://api.ashbyhq.com/posting-api/job-board/acme?includeCompensation=true": {
+  "jobs": [
+   {
+    "id": "0f3c3c1e-1111-2222-3333-444455556666",
+    "title": "ML Eng",
+    "location": "Remote",
+    "employmentType": "FullTime",
+    "workplaceType": "Remote",
+    "descriptionHtml": "<p>x</p>",
+    "publishedAt": "2026-12-01",
+    "compensation": {
+     "compensationTierSummary": "$150K – $200K"
+    }
+   }
+  ]
+ },
+ "https://api.smartrecruiters.com/v1/companies/Bosch/postings/743999999999": {
+  "name": "Test Eng",
+  "company": {
+   "name": "Bosch"
+  },
+  "location": {
+   "city": "Plymouth",
+   "region": "MI",
+   "country": "us"
+  },
+  "typeOfEmployment": {
+   "label": "Full-time"
+  },
+  "jobAd": {
+   "sections": {
+    "jobDescription": {
+     "title": "Job Description",
+     "text": "<p>d</p>"
+    }
+   }
+  },
+  "releasedDate": "2026-12-02T00:00:00Z"
+ }
+}

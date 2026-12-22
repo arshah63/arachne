@@ -93,7 +93,7 @@
   // still count: the later of the two wins. Replies and referrals belong in Excel: they're written there,
   // or held here until Excel closes the file. A value you changed yourself in Excel is never written over.
   const FU_H = ['Nudge 1 sent?', 'Nudge 1 date', 'Nudge 2 sent?', 'Nudge 2 date', 'Nudge 3 sent?', 'Nudge 3 date', 'Last check-in', 'Pause follow-ups?'];
-  const PEND_H = ['Connected?', 'Connected date', 'Referrals', 'First referral date'];
+  const PEND_H = ['Connected?', 'Connected date', 'Referrals', 'First referral date', 'Accepted?'];
   const nkey = n => String(n ?? '').trim().toLowerCase().replace(/\s+/g, ' ');
   const quietSave = () => { lastStr = JSON.stringify(S); sync(); }; // bookkeeping that shouldn't become an undo step
   let ovSig = '';
@@ -263,6 +263,7 @@
     else if (kind === 'checkin') fuSet(p, `Checked in with ${f}.`, { 'Last check-in': tday() });
     else if (kind === 'pause') fuSet(p, `Leaving ${f} alone.`, { 'Pause follow-ups?': 'Y' });
     else if (kind === 'unpause') fuSet(p, `${f} is back on the list.`, { 'Pause follow-ups?': null });
+    else if (kind === 'accept') dataAct(p, `${f} accepted your request.`, [['Accepted?', 'Yes']]);
     else if (kind === 'green') dataAct(p, `${f} replied.`, [['Connected?', 'Y'], ...(p['Connected date'] ? [] : [['Connected date', tday()]])]);
     else if (kind === 'ref') dataAct(p, `${f} is at ${p.refs + 1} referral${p.refs ? 's' : ''}.`, [['Referrals', p.refs + 1], ...(p['First referral date'] ? [] : [['First referral date', tday()]]),
       ...(p.green ? [] : [['Connected?', 'Y']]), ...(p.green || p['Connected date'] ? [] : [['Connected date', tday()]])]);
@@ -346,15 +347,16 @@
   }
   function cardHTML(p) {
     const li = typeof p['LinkedIn URL'] === 'string' && /^https:\/\//.test(p['LinkedIn URL']) ? ` · <a href="${esc(p['LinkedIn URL'])}" target="_blank" rel="noopener">LinkedIn ↗</a>` : '';
-    const when = p.status === 'Late' ? `${p.overdue} day${p.overdue === 1 ? '' : 's'} late` : p.status === 'Today' ? 'Due today' : `Due ${fmt(p.next)}`;
+    const when = p.status === 'Late' ? `${p.overdue} day${p.overdue === 1 ? '' : 's'} late` : p.status === 'Today' ? 'Due today' : p.next ? `Due ${fmt(p.next)}` : p.stage;
     const last = p.last ? `last touch ${fmt(p.last)}` : 'no dates on file yet';
-    const main = p.stage === 'Waiting' || p.stage === 'Accepted'
+    const main = p.stage === 'Waiting' ? `<button class="p" onclick="NX.act(${p.row},'accept')">They accepted</button><button onclick="NX.act(${p.row},'green')">They replied</button>`
+      : p.stage === 'Accepted'
       ? `<button class="p" onclick="NX.act(${p.row},'nudge')">Sent ${p.fs === 2 ? 'last nudge' : 'nudge #' + (p.fs + 1)}</button><button onclick="NX.act(${p.row},'green')">They replied</button>`
       : `<button class="p" onclick="NX.act(${p.row},'checkin')">Checked in</button><button onclick="NX.act(${p.row},'ref')">+1 referral</button>`;
     return `<div class="nx-card nx-${esc(p.status.replace(' ', ''))}"><div style="flex:1;min-width:0">
-      <div><b>${esc(p.Name)}</b> <span class="nx-chip nx-${esc(p.status.replace(' ', ''))}">${esc(when)}</span></div>
+      <div><b>${esc(p.Name)}</b> <span class="nx-chip nx-${esc((p.status || p.stage).replace(' ', ''))}">${esc(when)}</span></div>
       <div class="m">${esc([p.Role, p.Company].filter(Boolean).join(' at '))}${p.Relation ? ' · ' + esc(p.Relation) : ''}${li}</div>
-      <div style="margin-top:4px">Send: <b>${esc(p.action)}</b> <span class="m">(${esc(last)})</span> ${jobsChip(p)}</div></div>
+      <div style="margin-top:4px">${p.action ? `Send: <b>${esc(p.action)}</b>` : p.stage === 'Paused' ? 'Left alone' : 'Nothing due'} <span class="m">(${esc(last)})</span> ${jobsChip(p)}</div></div>
       <div class="nx-acts">${main}<button class="g" onclick="NX.edit(${p.row})">Open</button><button class="g" onclick="NX.act(${p.row},'pause')" title="No more reminders for this person">Leave alone</button></div></div>`;
   }
   // ---------- Job nudges (from Arachne's own jobs, saved in arachne-data.json) ----------
@@ -441,11 +443,20 @@
     const pj = Jx.filter(x => x.status === 'Late' || x.status === 'Today').length, pp = P.filter(x => x.status === 'Late' || x.status === 'Today').length;
     const seg = [['all', 'Everything'], ['people', `People${ready ? ' · ' + pp : ''}`], ['jobs', `Jobs · ${pj}`]].map(([k, l]) => `<button class="${k === show ? 'on' : ''}" onclick="NX.only('${k}')">${l}</button>`).join('');
     return `<main><div class="kpi">${[['Waiting on you', n, '#D62839'], ['Late', late, '#B81F2F'], ['Due today', td, '#1F4DB8'], ['This week', week, '#22A6C9']].map(x => `<div class="k" style="border-top:3px solid ${x[2]}"><div class="m">${x[0]}</div><div class="n">${x[1]}</div></div>`).join('')}</div>
-      <div class="nx-seg">${seg}<span style="flex:1"></span><button class="g" onclick="NX.cleanup(${N.cleanDays ?? 30})" title="Delete saved jobs you never applied to">🧹 Clean up old jobs</button>${typeof Notification !== 'undefined' ? `<button class="g" onclick="NX.remind()">${remind ? '🔔 Daily reminder on' : '🔕 Remind me every morning'}</button>` : ''}</div>
+      <div class="nx-seg"><input id="nx-tq" class="nx-tq" placeholder="🔍 Find anyone to nudge" value="${esc(N.tq || '')}" oninput="NX.tq(this.value)">${seg}<span style="flex:1"></span><button class="g" onclick="NX.cleanup(${N.cleanDays ?? 30})" title="Delete saved jobs you never applied to">🧹 Clean up old jobs</button>${typeof Notification !== 'undefined' ? `<button class="g" onclick="NX.remind()">${remind ? '🔔 Daily reminder on' : '🔕 Remind me every morning'}</button>` : ''}</div>
       <p class="m">${noDate && show !== 'jobs' ? `${noDate} of today's people have no dates on file. They show as due today until you log something. ` : ''}Saved jobs you haven't applied to come up ${+S.set.applyDays || 3} days after you save them (sooner if the deadline is close). Change that in Settings.</p>
-      ${html || `<div class="empty"><b>All caught up.</b><p class="m">People and jobs come back here when it's their turn.</p></div>`}
+      <div id="nx-tres">${tqHTML()}</div><div id="nx-tday"${(N.tq || '').trim() ? ' hidden' : ''}>${html || `<div class="empty"><b>All caught up.</b><p class="m">People and jobs come back here when it's their turn.</p></div>`}</div>
       ${ready || show === 'jobs' ? '' : trackerBox()}</main>`;
   }
+
+  // Search on Today: anyone in the tracker, due or not, with the same buttons as a Today card.
+  function tqHTML() {
+    const qq = (N.tq || '').trim().toLowerCase(); if (!qq || !N.data) return '';
+    const k = coKey(qq), hits = N.data.list.filter(p => [p.Name, p.Company, p.Role, p.Relation, p.Notes].some(v => String(v ?? '').toLowerCase().includes(qq)) || (k && coKey(p.Company) === k))
+      .sort((a, b) => (String(a.Name).toLowerCase().startsWith(qq) ? 0 : 1) - (String(b.Name).toLowerCase().startsWith(qq) ? 0 : 1) || (a.next ?? 1e9) - (b.next ?? 1e9) || String(a.Name).localeCompare(String(b.Name)));
+    return `<h3 class="nx-grp">Matching "${esc(N.tq.trim())}" <span class="cnt">${hits.length}</span></h3>` + (hits.length ? hits.slice(0, 40).map(p => cardHTML(p)).join('') + (hits.length > 40 ? `<p class="m">Showing 40 of ${hits.length}. Keep typing to narrow it down.</p>` : '') : `<div class="empty"><b>No one matches.</b><p class="m">Search by name, company, role or notes.</p></div>`);
+  }
+  function tq(v) { N.tq = v; const r = el('nx-tres'), d = el('nx-tday'); if (r) r.innerHTML = tqHTML(); if (d) d.hidden = !!v.trim(); }
 
   // ---------- People ----------
   function filtered() {
@@ -827,7 +838,7 @@
   window.rFollow = page;
   window.NX = {
     show, act, edit, saveEdit, undo, redo, present, endPresent, restore, pq,
-    contacts, cq: v => { C.q = v; const b = el('nxc-body'); if (b) b.innerHTML = cBody(); const n = el('nxc-n'); if (n) n.textContent = cFiltered().length + ' shown'; },
+    tq, contacts, cq: v => { C.q = v; const b = el('nxc-body'); if (b) b.innerHTML = cBody(); const n = el('nxc-n'); if (n) n.textContent = cFiltered().length + ' shown'; },
     cset: (k, v) => { C[k] = v; render(); },
     cview: v => { C.web = v === 'web'; C.group = v === 'company'; render(); },
     cweb: name => { C.web = false; C.group = true; C.q = name; render(); scrollTo(0, 0); },

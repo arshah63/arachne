@@ -34,6 +34,12 @@ Your columns keep their names; the old default colors are refreshed to the new p
 - Old Google Drive links keep working. Use *Add a link instead*, or **Attach file…** on a link-only resume.
 - Files up to 25 MB; PDF, Word, RTF, TXT, ODT, Pages. Arachne never deletes resume files by itself.
 
+### How reading a posting from its link works
+1. **Job systems' own data first.** Links on Workday (`*.myworkdayjobs.com`), Greenhouse (including company pages with `?gh_jid=`), Lever, Ashby and SmartRecruiters are read from the public JSON those systems publish for each posting, so title, company, location, type, pay and description are exact. iCIMS links are opened in their frame-free form.
+2. **Otherwise the page itself,** opened in a hidden window so JavaScript-built pages render. Arachne waits until the posting has loaded, reads postings that sit inside a frame, and leaves out menus, footers and cookie banners.
+3. **Labelled facts win over guesses:** "Type: Full time", "Location / USA - Utah – Salt Lake City", "Posted 18 days ago", "Job reference", "Category". Prose is only used for fields with no label, and words like "internship" inside a requirement no longer set the job type.
+4. A sample posting used for testing is in `test/fixtures/`; `node test/ats.test.cjs` checks the job-system readers.
+
 ## Nudge (follow-ups and job nudges)
 The **Nudge** page is your daily to-do list for the whole search. The red badge in the sidebar counts what's late or due today.
 - **Today** mixes people and jobs in one list: people to nudge or check in with, and saved jobs you haven't applied to yet. Filter with *Everything / People / Jobs*.

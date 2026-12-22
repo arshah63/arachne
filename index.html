@@ -150,7 +150,7 @@ DCI='Communication,Leadership,Negotiation,Customer Service,Project Management,Pr
 JN='Engineer|Developer|Manager|Analyst|Designer|Scientist|Specialist|Coordinator|Director|Architect|Consultant|Administrator|Technician|Representative|Officer|Assistant|Associate|Intern|Lead|Writer|Nurse|Accountant|Recruiter|Strategist|Researcher|Programmer|Producer|Planner|Buyer|Supervisor|Therapist|Teacher|Instructor|Attorney|Counsel|Editor|Auditor|Pharmacist|Operator|Mechanic|Clerk|Advisor|Executive|President|Head',
 TP=n=>'(?:[A-Z][\\w&\\/+#.\\-]*\\s+){'+n+',4}(?:'+JN+')\\b',
 CN='[A-Z][\\w&.\\-]*(?: [A-Z][\\w&.\\-]*){0,3}',
-LOC='AL|AK|AZ|AR|CA|CO|CT|DE|FL|GA|HI|ID|IL|IN|IA|KS|KY|LA|ME|MD|MA|MI|MN|MS|MO|MT|NE|NV|NH|NJ|NM|NY|NC|ND|OH|OK|OR|PA|RI|SC|SD|TN|TX|UT|VT|VA|WA|WV|WI|WY|DC|UK|USA|Canada|Germany|India|Ireland|France|Australia|Singapore|Netherlands|Spain|Japan|Brazil|Mexico|Israel|Poland|Switzerland|Sweden|Ontario|Quebec|British Columbia',
+LOC='Alabama|Alaska|Arizona|Arkansas|California|Colorado|Connecticut|Delaware|Florida|Georgia|Hawaii|Idaho|Illinois|Indiana|Iowa|Kansas|Kentucky|Louisiana|Maine|Maryland|Massachusetts|Michigan|Minnesota|Mississippi|Missouri|Montana|Nebraska|Nevada|New Hampshire|New Jersey|New Mexico|New York|North Carolina|North Dakota|Ohio|Oklahoma|Oregon|Pennsylvania|Rhode Island|South Carolina|South Dakota|Tennessee|Texas|Utah|Vermont|Virginia|Washington|West Virginia|Wisconsin|Wyoming|AL|AK|AZ|AR|CA|CO|CT|DE|FL|GA|HI|ID|IL|IN|IA|KS|KY|LA|ME|MD|MA|MI|MN|MS|MO|MT|NE|NV|NH|NJ|NM|NY|NC|ND|OH|OK|OR|PA|RI|SC|SD|TN|TX|UT|VT|VA|WA|WV|WI|WY|DC|UK|USA|Canada|Germany|India|Ireland|France|Australia|Singapore|Netherlands|Spain|Japan|Brazil|Mexico|Israel|Poland|Switzerland|Sweden|Ontario|Quebec|British Columbia',
 STOPW=/^(and|or|the|a|an|of|to|in|for|with|on|at|by|as|is|are|be|we|you|our|your|their|this|that|such|including|etc|experience|ability|strong|knowledge|understanding|skills?|degree|related|field|equivalent|practical|years?|plus|minimum|preferred|qualifications?|us|usa|usd|bachelor|master|phd|eeo|other|similar|tools?|work|working|proven|excellent|good|solid|demonstrated|familiarity|proficiency|more|one|any|all|new|next|generation|january|february|march|april|may|june|july|august|september|october|november|december|monday|tuesday|wednesday|thursday|friday|on-site|onsite|remote|hybrid)$/i,
 RX=k=>k.replace(/[.+*?()\/\[\]^$|\\]/g,'\\$&'),
 SALRX='(?:[$£€]|(?:USD|CAD|EUR|GBP) )\\s?\\d[\\d,.]*\\s?[kK]?(?:\\s?(?:-|–|—|to)\\s?(?:[$£€]|(?:USD|CAD|EUR|GBP) )?\\s?\\d[\\d,.]*\\s?[kK]?)?(?:\\s?(?:\\/|per\\s)\\s?(?:yr|year|hr|hour|annum|month))?';
@@ -171,15 +171,32 @@ function tagsOf(text,L,title,skip){
  let all=[...proper,...DCS.filter(has),...DCI.filter(hasI),...caps,...lower],seen=[];
  all=all.filter(t=>{const k=t.toLowerCase();if(seen.includes(k)||(title&&title.toLowerCase().includes(k))||(skip||[]).includes(k))return false;seen.push(k);return true});
  return all.filter(t=>!/^(Environmental|Health|Safety|Security|Environment|Education|Language|Fluency|Graduating|GPA|English|Written|Verbal|Must|Strong|Prior|Demonstrated|Coursework)$/i.test(t)&&!/\btechnolog(y|ies)$/i.test(t)&&!/^[A-Z]{1,3}s$/.test(t)&&!/^AI$/.test(t)).filter(t=>!all.some(u=>u!==t&&u.length>t.length&&new RegExp('(^|[^\\w])'+RX(t)+'($|[^\\w])','i').test(u))).slice(0,20)}
-const HD={resp:/responsibilit|what you.?ll do|what you will do|the work|duties|day[- ]to[- ]day|in this role|your impact|key accountabilit/i,pref:/preferred|nice to have|bonus points|desired|a plus|additional qualif/i,req:/minimum|basic qualif|required|requirements|what you.?ll need|what we.?re looking for|must have|qualifications|who you are|you have|you bring|your background|skills|experience/i,ben:/benefits|perks|what we offer|why join|why you.?ll love|total rewards/i,about:/^(about the (job|role|position|team)|summary( of (the )?role)?|role (summary|overview)|job (summary|overview|description)|overview|the role|the opportunity|position (summary|overview))$/i},
+const HD={resp:/responsibilit|what you.?ll do|what you will do|what you.?ll be doing|the work|duties|day[- ]to[- ]day|in this role|your impact|make an impact|how you.?ll contribute|your role|key accountabilit|what the job involves/i,pref:/preferred|nice to have|bonus points|desired|a plus|additional qualif/i,req:/minimum|basic qualif|required|requirements|what you.?ll need|what we.?re looking for|must have|qualifications|who you are|you have|you bring|your background|skills|experience/i,ben:/benefits|perks|what we offer|why join|why you.?ll love|total rewards/i,about:/^(about the (job|role|position|team)|summary( of (the )?role)?|role (summary|overview)|job (summary|overview|description)|overview|the role|the opportunity|position (summary|overview))$/i},
 small=/^(of|the|and|for|to|in|a|an|or|on|at|with|by|as|is|are|you|your|we|us|our|will|what|who|why|how|do|be|it)$/i,
 kind=h=>{h=h.toLowerCase();return /^other /.test(h)?'x':HD.about.test(h)?'about':HD.pref.test(h)?'pref':HD.resp.test(h)?'resp':HD.req.test(h)?'req':HD.ben.test(h)?'ben':'x'},
-isH=l=>{if(l.b)return false;const t=l.t,w=t.split(/\s+/).length;return(/:$/.test(t)&&w<=9)||HD.about.test(t.replace(/:$/,''))||(t.length<=60&&w<=6&&!/[.!?,;]$/.test(t)&&/^[A-Z]/.test(t)&&t.split(/\s+/).every(x=>/^[A-Z0-9(&]/.test(x)||small.test(x)))},
+isH=l=>{if(l.b)return false;const t=l.t;if(LABELS.some(x=>x[1].test(t.replace(/[:：]\s*$/,'').trim().toLowerCase()))||/^(apply( now)?|share this job|similar jobs|related jobs|save job)$/i.test(t))return true;const w=t.split(/\s+/).length;return(/:$/.test(t)&&w<=9)||HD.about.test(t.replace(/:$/,''))||(t.length<=60&&w<=6&&!/[.!?,;]$/.test(t)&&/^[A-Z]/.test(t)&&t.split(/\s+/).every(x=>/^[A-Z0-9(&]/.test(x)||small.test(x)))},
 DREX='(\\d{4}-\\d{2}-\\d{2}|\\d{1,2}/\\d{1,2}/\\d{2,4}|[A-Za-z]{3,9}\\.? \\d{1,2},? \\d{4}|\\d{1,2} [A-Za-z]{3,9} \\d{4})',
 isoD=d=>isNaN(d)?'':d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
 function coFromUrl(u){try{const x=new URL(u),h=x.hostname.replace(/^(www|careers?|jobs?|boards?|apply|work)\./,''),p=x.pathname.split('/').filter(Boolean),P=h.split('.');let c='';
  if(/greenhouse|lever|ashbyhq|workable|smartrecruiters|breezy|jobvite|bamboohr|recruitee/.test(h))c=p[0]||'';else if(/myworkdayjobs/.test(h))c=P[0];else if(/linkedin|indeed|glassdoor|ziprecruiter|monster|wellfound|simplyhired/.test(h))c='';else c=P[P.length>2&&/^(co|com|org|ac)$/.test(P[P.length-2])?P.length-3:P.length-2]||'';
  return c.replace(/[-_]+/g,' ').replace(/\b[a-z]/g,m=>m.toUpperCase())}catch(e){return''}}
+// Postings often list facts as a label with its value on the same line ("Location: Austin, TX") or the next ("Type" / "Full time").
+// Those are the most reliable facts on the page, so they're read first and win over guesses from the prose.
+const LABELS=[['type',/^(employment type|job type|type|time type|worker type|position type|contract type|schedule|job schedule|employment)$/],['location',/^(locations?|job location|work location|primary location|office location|city|where)$/],
+ ['posted',/^(posted|posted on|posted for|posted date|date posted|posting date|published|date published)$/],['jobId',/^(job id|job reference|job ref|job number|job no|job code|req|req id|requisition|requisition id|requisition number|reference|reference number|job requisition id)$/],
+ ['dept',/^(category|department|team|job category|job family|job function|function|business unit|division|area of interest)$/],['salary',/^(salary|pay|compensation|pay range|salary range|base pay|base salary|hiring range)$/],
+ ['work',/^(workplace type|workplace|work model|work arrangement|work type|remote type|location type|on-?site\/remote|remote)$/],['company',/^(company|employer|organization|hiring company|legal entity)$/],['level',/^(experience level|seniority|seniority level|career level|job level)$/]];
+function labeled(L){const o={},key=l=>{const t=l.replace(/[:：]\s*$/,'').trim().toLowerCase();return t.length<=30?(LABELS.find(x=>x[1].test(t))||[])[0]:null};
+ for(let i=0;i<L.length;i++){const l=L[i];let k=key(l),v='';
+  if(k){const n=L[i+1];if(n&&!key(n)&&n.length<=120)v=n}
+  else{const m=l.match(/^([A-Za-z][A-Za-z /-]{1,28})[:：]\s*(.{2,120})$/);if(m&&(k=key(m[1])))v=m[2]}
+  if(k&&v&&!o[k])o[k]=v.trim()}
+ return o}
+const normType=v=>{const t=String(v||'').toLowerCase();return /intern/.test(t)?'Internship':/part/.test(t)?'Part-time':/contract|temp/.test(t)?'Contract':/full|regular|permanent/.test(t)?'Full-time':''};
+// "USA - Utah – Salt Lake City" → "Salt Lake City, Utah, USA"; "US-CA-San Jose" → "San Jose, CA, US"
+const normLoc=v=>{let p=String(v||'').split(/\s*[-–—|>]\s*|\s*,\s*/).map(x=>x.trim()).filter(Boolean);if(p.length>1&&/^(usa|us|united states|u\.s\.a?\.?|canada|uk|united kingdom|india|germany|mexico|ireland|singapore|japan|china|taiwan|korea|israel|malaysia|netherlands|france)$/i.test(p[0]))p=p.reverse();return p.join(', ').slice(0,80)};
+const agoDate=v=>{const m=String(v||'').match(/(\d+|an?|one)\+?\s*(hour|day|week|month)s?\s+ago/i);if(m){const n=/^\d/.test(m[1])?+m[1]:1;return isoD(new Date(Date.now()-n*864e5*({hour:0,day:1,week:7,month:30}[m[2].toLowerCase()])))}if(/today|just posted|hours? ago/i.test(v))return isoD(new Date());if(/yesterday/i.test(v))return isoD(new Date(Date.now()-864e5));const d=new Date(String(v).replace(/(\d)(st|nd|rd|th)\b/g,'$1'));return isNaN(d)?'':isoD(d)};
+const WORDN={one:1,two:2,three:3,four:4,five:5,six:6,seven:7,eight:8,nine:9,ten:10,twelve:12,fifteen:15};
 function scan(text,title,url){text=(text||'').replace(/\r/g,'');
  const o={},LB=text.split('\n').map(s=>s.trim()).filter(Boolean).map(s=>({t:s.replace(/^[•*\-–·▪●○]\s*/,''),b:/^[•*\-–·▪●○]\s/.test(s)})),L=LB.map(x=>x.t),g=(r,i=1)=>{const m=text.match(r);return m&&m[i]?m[i].trim():''},
  JUNK=/^(about the (job|role|position|company|team)|about us|job description|overview|responsibilities|qualifications|requirements|minimum qualifications|preferred qualifications)\s*:?$/i,
@@ -187,11 +204,12 @@ function scan(text,title,url){text=(text||'').replace(/\r/g,'');
  let t=(title||'').replace(/\s*[|\-–—]\s*(LinkedIn|Indeed|Glassdoor|Greenhouse|Lever|Workday)\s*$/i,''),co='',lo='';
  const mh=t.match(/^(.+?) hiring (.+?)(?: in (.+))?$/i);if(mh){co=mh[1];t=mh[2];lo=mh[3]||''}
  const p=t.split(/\s+[-–—|@]\s+|\s+at\s+/i);if(!co)co=(p[1]||'').replace(/\s*(Careers|Jobs)$/i,'');
- const ti=p[0]||g(/(?:Job Title|Position Title|Position|Title)\s*[:\-]\s*(.+)/i)||g(new RegExp('\\b[Aa]s an? ('+TP(0)+')'))||g(new RegExp('(?:[Ss]eeking|[Hh]iring|[Ll]ooking for|[Jj]oin (?:us|our team|the team) as)[^.]{0,90}?\\ban? ('+TP(0)+')'))||g(new RegExp('('+TP(1)+')'))||(L.find(l=>l.length<=70&&l.split(/\s+/).length<=8&&!/[.!?:]$/.test(l)&&!JUNK.test(l)&&!/qualif|responsib|about|benefit/i.test(l))||'');
- o.title=ti.replace(/^(The|A|An|Our|As|We|Your|Join)\s+/,'').trim().slice(0,90);
+ const JT=/^(job details?|job description|job posting|careers?|jobs?|apply|apply now|search (results|jobs)|home|position details|opportunity details|view job)$/i,ti=(JT.test((p[0]||'').trim())?'':p[0])||g(/(?:Job Title|Position Title|Position|Title)\s*[:\-]\s*(.+)/i)||g(new RegExp('\\b[Aa]s an? ('+TP(0)+')'))||g(new RegExp('(?:[Ss]eeking|[Hh]iring|[Ll]ooking for|[Jj]oin (?:us|our team|the team) as)[^.]{0,90}?\\ban? ('+TP(0)+')'))||g(new RegExp('('+TP(1)+')'))||(L.find(l=>l.length<=70&&l.split(/\s+/).length<=8&&!/[.!?:]$/.test(l)&&!JUNK.test(l)&&!JT.test(l)&&!/^(skip to|patients|healthcare|about us|investors|newsroom|contact us|careers|sign in|log in|menu)/i.test(l)&&!/qualif|responsib|about|benefit/i.test(l))||'');
+ o.title=ti.replace(/^(The|A|An|Our|As|We|Your|Join)\s+/,'').trim().slice(0,90);{const full=o.title&&L.find(l=>l.length<=100&&l.length>o.title.length&&l.startsWith(o.title)&&!/[.!?:]$/.test(l)&&l.split(/\s+/).length<=12);if(full)o.title=full}
  const bad=/^(We|You|The|Our|This|It|They|Job|Role|Team|Overview)$/;
  if(!co){const c=[g(/(?:Company|Employer|Organization)\s*[:\-]\s*(.+)/i),(L.find(l=>/^About [A-Z]/.test(l)&&!JUNK.test(l)&&l.length<50)||'').replace(/^About\s+/,''),g(new RegExp('('+CN+') (?:is|are) (?:proud to be )?(?:an? )?[Ee]qual [Oo]pportunity')),g(new RegExp('^('+CN+') (?:is|are|was) (?:a|an|the|seeking|hiring|looking|committed|proud|one)','m')),coFromUrl(url),g(new RegExp('\\b(?:At|Join|at) ('+CN+')[,.!]?\\s'))];co=c.find(x=>x&&!bad.test(x)&&!JUNK.test(x))||''}
  if(!co){const i=L.indexOf(o.title),n=L[i+1];if(i>=0&&n&&n.length<=40&&!/[:!?,]|\.$/.test(n)&&!/qualif|responsib|about|overview|location|salary/i.test(n)&&/^[A-Z]/.test(n))co=n}
+ {const ab=L.map(l=>(l.match(/^About ([A-Z][\w&.\- ]{1,50})$/)||[])[1]).find(x=>x&&co&&x.toLowerCase().startsWith(co.toLowerCase().trim())&&x.length>co.trim().length);if(ab)co=ab}
  o.company=co.trim().slice(0,60);
  o.location=(lo||g(/(?:Locations?|Work location)\s*[:\-]\s*(.+)/i)||g(new RegExp('\\b((?:[A-Z][a-z]+ ?){1,3},\\s?(?:'+LOC+')(?:,\\s?(?:USA|US|United States))?)\\b'))||g(new RegExp('(?:[Bb]ased in|[Ll]ocated in|office in|headquartered in)\\s+('+CN+'(?:,\\s?[A-Z][A-Za-z ]+)?)'))).slice(0,60);
  o.work=/\bhybrid\b/i.test(text)?'hybrid':/\bremote\b|work from home/i.test(text)?'remote':/on-?site|in[- ]office/i.test(text)?'onsite':'';
@@ -202,16 +220,17 @@ function scan(text,title,url){text=(text||'').replace(/\r/g,'');
  const cp=[],bn=g(/(\d+(?:\.\d+)?)\s*%\s*(?:annual\s*)?(?:target\s*)?(?:bonus|incentive)/i);if(bn)cp.push(bn+'% bonus');else if(/\bbonus\b/i.test(text))cp.push('Bonus');
  if(/sign(?:ing|-on)\s*bonus/i.test(text))cp.push('Sign-on bonus');if(/\b(equity|stock options?|RSUs?|stock grants?|ESPP)\b/i.test(text))cp.push('Equity');if(/\bOTE\b|commission/i.test(text))cp.push('Commission');if(/relocation/i.test(text))cp.push('Relocation');
  o.comp=cp.join(' · ');
- const ty=text.match(/full[- ]time|part[- ]time|contract|internship|freelance/i),lv=g(/\b(senior|staff|principal|junior|new grad(?:uate)?|new college grad(?:uate)?|entry[- ]level|early career|mid[- ]level)\b/i);
+ const TYR=/full[- ]time|part[- ]time|contract|internship|co-op|freelance/i,ty=L.filter(l=>l.length<=60).map(l=>l.match(TYR)).find(Boolean)||text.match(/(?:this is an?|is an?|for an?|employment type:?)\s+(full[- ]time|part[- ]time|contract|internship|freelance)\b/i)?.slice(1)||(/\bintern(ship)?\b/i.test(title||'')?['Internship']:null),lv=g(/\b(senior|staff|principal|junior|new grad(?:uate)?|new college grad(?:uate)?|entry[- ]level|early career|mid[- ]level)\b/i);
  o.type=[ty?ty[0][0].toUpperCase()+ty[0].slice(1):'',lv?lv[0].toUpperCase()+lv.slice(1).toLowerCase():''].filter(Boolean).join(' · ');
  const sec={resp:[],req:[],pref:[],ben:[],about:[]};let cs=null;
- for(const l of LB){if(isH(l)){cs=kind(l.t.replace(/:$/,'').trim());continue}if(cs&&cs!='x'&&l.t.length>=8&&sec[cs].length<14)sec[cs].push(l.t.slice(0,240))}
+ for(const l of LB){if(isH(l)){cs=kind(l.t.replace(/:$/,'').trim());continue}if(cs&&cs!='x'&&l.t.length>=8&&sec[cs].length<14&&!sec[cs].includes(l.t.slice(0,240)))sec[cs].push(l.t.slice(0,240))}
  if(!sec.resp.length)sec.resp=sents(/\b(you will|you'll|responsible for|will be (?:responsible|working)|you.?ll be)\b/i);
  if(!sec.req.length)sec.req=sents(/\b(\d+\+?\s*(?:years|yrs)|degree|proficien|experience (?:with|in|using)|ability to|knowledge of|familiar)/i);
  o.resp=sec.resp.join('\n');o.reqs=sec.req.join('\n');o.prefs=sec.pref.join('\n');
- const PK=[['health (?:insurance|care|benefits|plan|coverage)|medical','Health'],['dental','Dental'],['vision','Vision'],['401\\(?k\\)?','401(k)'],['\\bPTO\\b|paid time off|vacation','PTO'],['parental leave','Parental leave'],['tuition','Tuition'],['stipend','Stipend'],['flexible (?:hours|schedule)','Flexible hours'],['wellness','Wellness']];
- o.benefits=sec.ben.length?sec.ben.join('\n'):PK.filter(k=>new RegExp(k[0],'i').test(text)).map(k=>k[1]).join(', ');
- const yr=s=>s.match(/(\d+)\s*(?:(?:-|–|to)\s*(\d+)\s*)?\+?\s*(?:years|yrs)/i),ex=sec.req.map(yr).find(Boolean)||L.map(yr).find(Boolean);o.exp=ex?(ex[2]?ex[1]+'–'+ex[2]:ex[1]+'+')+' yrs':'';
+ const PK=[['health (?:insurance|benefits|plan|coverage)|medical (?:insurance|coverage|plan|benefits)|medical, dental','Health'],['dental','Dental'],['vision (?:insurance|coverage|plan|care|benefits)|dental,? (?:and )?vision','Vision'],['401\\(?k\\)?','401(k)'],['\\bPTO\\b|paid time off|vacation','PTO'],['parental leave','Parental leave'],['tuition','Tuition'],['stipend','Stipend'],['flexible (?:hours|schedule)','Flexible hours'],['wellness','Wellness']];
+ const btx=L.filter(l=>/benefit|insurance|coverage|we offer|perks|401|paid time|PTO|leave|wellness|tuition/i.test(l)).join('\n');
+ o.benefits=sec.ben.length?sec.ben.join('\n'):PK.filter(k=>new RegExp(k[0],'i').test(btx)).map(k=>k[1]).join(', ');
+ const yr=s=>s.replace(/\b(one|two|three|four|five|six|seven|eight|nine|ten|twelve|fifteen)\s*\(\d+\)/gi,'$1').replace(/\b(one|two|three|four|five|six|seven|eight|nine|ten|twelve|fifteen)\b/gi,w=>WORDN[w.toLowerCase()]).match(/\(?(\d+)\)?\s*(?:(?:-|–|to)\s*\(?(\d+)\)?\s*)?\+?\s*(?:years|yrs)/i),ex=sec.req.map(yr).find(Boolean)||L.map(yr).find(Boolean);o.exp=ex?(ex[2]?ex[1]+'–'+ex[2]:ex[1]+'+')+' yrs':'';
  const ed=sec.req.concat(L).find(l=>/\b(bachelor|master|ph\.?d|doctorate|associate|mba|high school|degree)/i.test(l)),em=ed&&ed.match(/(?:Bachelor|Master|Ph\.?D|Doctorate|Associate|MBA|High school)[^.;]{0,110}|[^.;]{0,30}degree[^.;]{0,80}/i),gp=g(/(\d(?:\.\d+)?)\s*(?:overall\s*)?GPA|GPA\s*(?:of\s*|:?\s*)(\d(?:\.\d+)?)/i);
  o.edu=((em?em[0].trim():'')+(gp?(em?' · ':'')+'min GPA '+gp:'')).slice(0,160);
  const au=[];if(/(?:not|unable to|cannot|can.?t|won.?t)\s+(?:be able to\s+)?(?:provide\s+|offer\s+)?(?:visa\s+|work\s+)?sponsor/i.test(text))au.push('No visa sponsorship');else if(/sponsorship (?:is )?(?:available|provided|offered)|visa sponsorship/i.test(text))au.push('Visa sponsorship mentioned');
@@ -222,7 +241,17 @@ function scan(text,title,url){text=(text||'').replace(/\r/g,'');
  o.dept=(g(/(?:Department|Division|Business Unit|Function)\s*[:\-]\s*(.+)/i)||g(new RegExp('(?:join|on|part of)\\s+(?:the|our|a)\\s+((?:[A-Z][\\w&\\-]*\\s){1,4})[Tt]eam'))).slice(0,50);
  o.tags=tagsOf(text,L,o.title,[o.company,...(o.location||'').split(/[ ,()]+/)].filter(Boolean).map(s=>s.toLowerCase()));
  const ab=sec.about.find(l=>l.length>=60);let src=ab||L.find(l=>l.length>100&&!/^.{0,60}(equal opportunity|EEO)/i.test(l))||'';
- o.summary=src.replace(/\s+/g,' ').split(/(?<=[.!?])\s/).filter(s=>!/equal opportunity|EEO/i.test(s)).slice(0,2).join(' ').slice(0,320);o.url=url||'';return o}
+ o.summary=src.replace(/\s+/g,' ').split(/(?<=[.!?])\s/).filter(s=>!/equal opportunity|EEO/i.test(s)).slice(0,2).join(' ').slice(0,320);o.url=url||'';
+ const lb=labeled(L);o._labels=lb;
+ if(lb.type||lb.level){const ty=normType(lb.type)||o.type.split(' · ')[0],lv=lb.level||(o.type.split(' · ')[1]||'');o.type=[ty,lv].filter(Boolean).join(' · ')}
+ if(lb.location){o.location=normLoc(lb.location);if(/\bremote\b/i.test(lb.location))o.work='remote';else if(/\bhybrid\b/i.test(lb.location))o.work='hybrid'}
+ if(lb.work){const w=lb.work.toLowerCase();o.work=/hybrid/.test(w)?'hybrid':/remote/.test(w)?'remote':/site|office/.test(w)?'onsite':o.work}
+ if(lb.posted){const d=agoDate(lb.posted);if(d)o.posted=d}
+ if(lb.jobId&&/\d/.test(lb.jobId))o.jobId=lb.jobId.slice(0,30);
+ if(lb.dept)o.dept=lb.dept.slice(0,50);
+ if(lb.salary&&/\d/.test(lb.salary))o.salary=lb.salary.slice(0,60);
+ if(lb.company&&lb.company.length<=60)o.company=lb.company;
+ return o}
 async function scanAI(text){const s=window.claude&&await claude.use('sample');if(!s)throw 0;
  return s.json('Extract job posting data. Reply ONLY JSON with keys: title, company, location, work (remote|hybrid|onsite|""), salary, type, exp, tags (array of up to 15 required skills), summary (max 2 sentences). Posting:\n'+text.slice(0,12000))}
 /* ===== navigation / render ===== */
@@ -370,10 +399,21 @@ async function readLink(){const L=$('#a_link'),m=$('#scanmsg'),btn=$('#a_read');
   if(r&&r.needsLogin)r={error:'Still not signed in to '+r.host+'.'}}
  if(btn)btn.disabled=false;if(!$('#a_link'))return;
  if(!r||r.error){m.innerHTML='⚠ '+esc((r&&r.error)||'Could not read that page.')+' Copy the posting text into the box below instead.';return}
- const ld=ldFields(jobLD(r.ld)),hn=r.hint||{};hn.desc=hn.desc||(hn.descHtml?h2t(hn.descHtml):'');for(const k of['title','company','location','type','posted','desc'])if(!ld[k]&&hn[k])ld[k]=String(hn[k]).trim();
- const text=ld.desc&&ld.desc.length>=300?ld.desc:(r.text||'').length>=(ld.desc||'').length?r.text:ld.desc; // the site's own job description is cleaner than the whole page
- $('#a_desc').value=text.slice(0,20000);const o=scan(text,r.title||'',u);for(const k in ld)if(ld[k]&&k!='desc')o[k]=ld[k];o.url=u;fill(o);const e=$('#a_url');if(e)e.value=u;
- m.innerHTML=m.innerHTML.replace('✅','✅ Read the posting'+(ld.title?' (with the site\'s own job data)':'')+'.')}
+ // Sources, most exact first: the job system's own data (Workday, Greenhouse, Lever…), the page's schema.org JobPosting,
+ // site-specific hints (LinkedIn, Eightfold), then labelled facts and prose on the page itself.
+ const aj=r.job||{},ld=ldFields(jobLD(r.ld)),hn=r.hint||{};hn.desc=hn.desc||(hn.descHtml?h2t(hn.descHtml):'');const ad=aj.descHtml?h2t(aj.descHtml):'';
+ const S2={};for(const src of[{...aj,desc:ad},ld,hn])for(const k of['title','company','location','type','posted','salary','work','desc'])if(!S2[k]&&src[k]&&String(src[k]).trim())S2[k]=String(src[k]).trim();
+ const page=r.clean||r.text||'',main=(r.main||'').length>=400?r.main:'';
+ const desc=(S2.desc||'').length>=300?S2.desc:main||((S2.desc||'').length>=page.length?S2.desc:page); // the posting itself, not the site's menus and footer
+ $('#a_desc').value=desc.slice(0,20000);
+ const head=(r.h1||'')+'\n'+page; // labelled facts (Type, Location…) often sit beside the description, so scan the whole cleaned page
+ const o=scan((S2.desc?S2.desc+'\n':'')+head,S2.title||r.h1||r.ogTitle||r.title||'',u),pg=scan(head,r.title||'',u);
+ for(const k of['location','type','posted','jobId','dept','salary','work'])if(!o[k]&&pg[k])o[k]=pg[k];
+ if(r.h1&&!S2.title&&r.h1.length<=120)o.title=r.h1;
+ for(const k in S2)if(S2[k]&&k!='desc')o[k]=S2[k];
+ if(o.type)o.type=o.type.replace(/^(full|part)[_ -]?time/i,(x,a)=>a[0].toUpperCase()+a.slice(1).toLowerCase()+'-time');
+ o.url=u;delete o._labels;fill(o);const e=$('#a_url');if(e)e.value=u;
+ m.innerHTML=m.innerHTML.replace('✅','✅ Read the posting'+(r.ats?' from '+esc(r.ats)+'\'s job data':ld.title?' (with the site\'s own job data)':'')+'. Check the fields before saving.')}
 function doScan(){const t=$('#a_desc').value;if(!t.trim())return alert('Paste a job description first.');let u=normUrl($('#a_url').value);if(!u){const m=t.match(/https?:\/\/[^\s)>\]]+(?:jobs?|careers?|apply|positions?|openings?|requisition|view)[^\s)>\]]*/i);if(m)u=m[0].replace(/[.,;]+$/,'')}fill(scan(t,'',u));if($('#a_url')&&u)$('#a_url').value=u}
 async function fromClip(){try{const t=window.desk?await desk.clip():await navigator.clipboard.readText();const mm=t.match(/^(?:ARACHNE|HUNTR):/);if(!mm)return alert('Clipboard has no bookmarklet data.');const d=JSON.parse(t.slice(mm[0].length));openAdd({t:d.t,u:d.u,x:d.x})}catch(e){alert('Could not read clipboard. Paste the description manually.')}}
 function saveAdd(){const g=k=>($('#a_'+k)||{value:''}).value.trim();if(!g('title')||!g('company'))return alert('Title and company are required.');if(g('url')&&!isUrl(normUrl(g('url'))))return alert('That posting link does not look like a web address (it should start with https://).');

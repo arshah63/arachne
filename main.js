@@ -1,5 +1,6 @@
 // Arachne desktop shell: opens index.html and stores your data as a file in the app's data folder.
-const { app, BrowserWindow, ipcMain, shell, clipboard, Menu, dialog } = require('electron');
+const { app, BrowserWindow, ipcMain, shell, clipboard, Menu, dialog, session } = require('electron');
+const ATS = require('./ats');
 const fs = require('fs'), path = require('path');
 
 const dir = app.getPath('userData');
@@ -118,8 +119,31 @@ const GRAB = `(async () => {
   const q = s => document.querySelector(s), txt = s => (q(s) || {}).innerText || '';
   const ld = [...document.querySelectorAll('script[type="application/ld+json"]')].map(s => s.textContent).slice(0, 20);
   const og = n => (q('meta[property="og:' + n + '"],meta[name="og:' + n + '"]') || {}).content || '';
-  const out = { title: document.title || og('title'), site: og('site_name'), text: (document.body ? document.body.innerText : '').slice(0, 60000), ld, url: location.href,
+  const out = { title: document.title || og('title'), ogTitle: og('title'), site: og('site_name'), text: (document.body ? document.body.innerText : '').slice(0, 60000), ld, url: location.href,
     pw: !!q('input[type=password]'), hint: null };
+  // The posting's own heading, and the page text without menus, footers and cookie banners (they pollute every guess)
+  const h1 = [...document.querySelectorAll('h1')].map(h => h.innerText.trim()).find(t => t.length >= 4 && t.length <= 120 && !/^(job details?|careers?|jobs?|search|apply)$/i.test(t));
+  out.h1 = h1 || '';
+  const JUNK = 'nav,footer,[role=navigation],[role=contentinfo],[aria-modal=true],[id*=cookie i],[class*=cookie i],[id*=consent i],[class*=consent i],[id*=onetrust i],[class*=related i],[class*=similar-jobs i],[class*=recommended i]';
+  const hidden = [];
+  if (document.body) { for (const e of document.querySelectorAll(JUNK)) if (!e.querySelector('h1') && e.style.display !== 'none') { hidden.push([e, e.style.display]); e.style.display = 'none'; }
+    out.clean = document.body.innerText.slice(0, 60000);
+    // the block that holds the description: score text blocks and credit their parents (a small version of what reader views do)
+    const SIG = /responsibilit|qualification|requirement|what you.?ll|you will|about the (role|job|position)|job description|experience|degree/i;
+    const sc = new Map();
+    for (const b of document.body.querySelectorAll('p,li,h2,h3,h4,div,span,td')) {
+      if (b.children.length && b.tagName !== 'P' && b.tagName !== 'LI') { const own = [...b.childNodes].filter(n => n.nodeType === 3).map(n => n.textContent).join('').trim(); if (own.length < 40) continue; }
+      const t = (b.innerText || '').trim(); if (t.length < 30) continue;
+      const v = Math.min(t.length, 600) * (SIG.test(t) ? 1.5 : 1) * (b.closest('a') ? 0.2 : 1);
+      let p = b.parentElement, k = 1; for (let d = 0; p && d < 4; d++, p = p.parentElement, k *= 0.5) sc.set(p, (sc.get(p) || 0) + v * k);
+    }
+    let best = null, bv = 0; for (const [e, v] of sc) if (v > bv && e !== document.body && e !== document.documentElement) { best = e; bv = v; }
+    out.main = best ? best.innerText.slice(0, 40000) : '';
+    for (const [e, d] of hidden) e.style.display = d;
+  }
+  out.frames = [...document.querySelectorAll('iframe[src]')].map(f => f.src).filter(u => /^https?:/.test(u)).slice(0, 10);
+  out.ghBoard = (document.documentElement.innerHTML.match(/greenhouse\\.io\\/embed\\/job_(?:board(?:\\/js)?|app)\\?for=([\\w-]+)/) || [])[1] || '';
+  out.sig = (out.text.match(/responsibilit|qualification|requirement|what you.?ll|you will|job description|apply/gi) || []).length;
   // LinkedIn public job page
   if (q('.top-card-layout__title, .topcard__title')) out.hint = { title: txt('.top-card-layout__title, .topcard__title'), company: txt('.topcard__org-name-link, .topcard__flavor'),
     location: txt('.topcard__flavor--bullet'), desc: txt('.show-more-less-html__markup, .description__text'), type: [...document.querySelectorAll('.description__job-criteria-item')].filter(li => /employment|seniority/i.test(li.innerText)).map(li => ((li.querySelector('span') || li).innerText || '').replace(/^(employment type|seniority level)\\s*/i, '').trim()).filter(Boolean).join(' · ') };
@@ -135,20 +159,50 @@ const GRAB = `(async () => {
   }
   return out;
 })()`;
+async function getJSON(url) {
+  const ac = new AbortController(), tm = setTimeout(() => ac.abort(), 12000);
+  try {
+    const res = await session.fromPartition(READ_PART).fetch(url, { signal: ac.signal, headers: { accept: 'application/json' } });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    return await res.json();
+  } finally { clearTimeout(tm); }
+}
 const looksLikeLogin = r => !r.hint && !r.ld.some(x => /JobPosting/.test(x)) && r.text.length < 2500 && (r.pw || /sign ?in|log ?in|authwall|login|checkpoint/i.test(r.title + ' ' + r.url));
 async function readUrl(url) {
   let u; try { u = new URL(String(url)); } catch (e) { return { error: 'That link does not look like a web address.' }; }
   if (!/^https?:$/.test(u.protocol)) return { error: 'Only http and https links can be read.' };
-  const t = readTarget(u.href);
+  const t = readTarget(ATS.rewrite(u.href));
+  const viaAts = await ATS.read(u.href, getJSON); // known job systems publish the posting as data: exact, and no page load
+  if (viaAts) return { ...viaAts, url: u.href, title: viaAts.job.title, text: '', ld: [] };
   const w = new BrowserWindow({ show: false, width: 1280, height: 900, webPreferences: readerPrefs });
   const ua = prepReader(w);
   const grab = () => w.webContents.executeJavaScript(GRAB, true);
   try {
     await Promise.race([w.loadURL(t.href, { userAgent: ua }), sleep(30000).then(() => { throw new Error('The page took too long to load.'); })]);
     let r = await grab();
-    // App-style pages (Eightfold, Workday…) fill in after load: wait up to ~15 s for the posting to appear.
-    for (let i = 0; i < 20 && !r.hint && r.text.length < 1500 && !r.ld.some(x => /JobPosting/.test(x)); i++) { await sleep(750); r = await grab(); }
+    // App-style pages fill in after load, and their menus alone can be long. Wait (up to ~15 s) until the page
+    // has job-posting words and its text has stopped growing, unless structured job data is already there.
+    const done = x => x.hint || x.ld.some(y => /JobPosting/.test(y));
+    for (let i = 0, last = -1; i < 20 && !done(r); i++) {
+      if (r.sig >= 2 && r.text.length === last) break;
+      last = r.text.length; await sleep(750); r = await grab();
+    }
+    // Postings inside a frame (iCIMS, embedded Greenhouse, some Workday and Taleo sites): read the frame too.
+    if (!done(r)) {
+      for (const f of w.webContents.mainFrame.framesInSubtree) {
+        if (f === w.webContents.mainFrame) continue;
+        try {
+          const x = await f.executeJavaScript(GRAB, true); // the same reading as the page itself, menus and cookie banners left out
+          if (x.sig > r.sig || x.ld.some(y => /JobPosting/.test(y))) r = { ...x, title: x.h1 ? x.title : r.title, frames: r.frames, ghBoard: r.ghBoard || x.ghBoard, frameUrl: x.url };
+        } catch (e) {}
+      }
+    }
     if (looksLikeLogin(r)) return { needsLogin: true, url: u.href, host: u.hostname };
+    // A company page that embeds a known job system (iframe, or Greenhouse's ?gh_jid=): ask that system for the data.
+    for (const cand of [u.href, r.frameUrl, ...(r.frames || [])].filter(Boolean)) {
+      const a = await ATS.read(cand, getJSON, r);
+      if (a) { r.ats = a.ats; r.job = a.job; break; }
+    }
     r.url = t.orig;
     return r;
   } catch (e) {

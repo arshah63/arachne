@@ -17,6 +17,7 @@
     "productName": "Arachne",
     "files": [
       "main.js",
+      "ats.js",
       "preload.js",
       "index.html",
       "icon.png",

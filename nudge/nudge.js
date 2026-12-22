@@ -96,17 +96,42 @@
   const PEND_H = ['Connected?', 'Connected date', 'Referrals', 'First referral date', 'Accepted?', 'In touch?'];
   const nkey = n => String(n ?? '').trim().toLowerCase().replace(/\s+/g, ' ');
   const quietSave = () => { lastStr = JSON.stringify(S); sync(); }; // bookkeeping that shouldn't become an undo step
+  // Who a follow-up record belongs to: their LinkedIn URL when the sheet has one, else name + company. Records also
+  // remember the name and company they were made under (_n, _c), so they survive a typo fix or a company edit in Excel.
+  const liKey = u => { const m = /linkedin\.com\/in\/([^/?#]+)/i.exec(String(u || '')); return m ? 'li:' + decodeURIComponent(m[1]).toLowerCase() : ''; };
+  const pid = p => liKey(p['LinkedIn URL']) || nkey(p.Name) + '|' + coKey(p.Company);
+  const near = (a, b) => { if (a === b) return true; if (Math.abs(a.length - b.length) > 2) return false; const d = Array.from({ length: b.length + 1 }, (_, i) => i);
+    for (let i = 1; i <= a.length; i++) { let prev = d[0]; d[0] = i; for (let j = 1; j <= b.length; j++) { const t = d[j]; d[j] = Math.min(d[j] + 1, d[j - 1] + 1, prev + (a[i - 1] === b[j - 1] ? 0 : 1)); prev = t; } } return d[b.length] <= 2; };
+  // Find each person's record, moving it to their current key when it was found by an older name or company.
+  function fuIndex() {
+    const fu = S.fu || {}, L = N.data.list, out = new Map(), used = new Set(); let moved = false;
+    const nameCount = new Map(); for (const p of L) nameCount.set(nkey(p.Name), (nameCount.get(nkey(p.Name)) || 0) + 1);
+    for (const p of L) { const k = pid(p); if (fu[k]) { out.set(p, k); used.add(k); } }
+    const free = () => Object.keys(fu).filter(k => !used.has(k));
+    for (const p of L) {
+      if (out.has(p)) continue;
+      const n = nkey(p.Name), c = coKey(p.Company);
+      let k = free().find(k => k === n && nameCount.get(n) === 1)                                   // record from before company was part of the key
+        || free().find(k => fu[k]._n === n && nameCount.get(n) === 1)                              // company changed
+        || free().find(k => fu[k]._c && fu[k]._c === c && fu[k]._n && near(fu[k]._n, n));          // small fix to the name
+      if (!k) continue;
+      const nk = pid(p); fu[nk] = { ...fu[k], _n: n, _c: c }; if (nk !== k) delete fu[k]; out.set(p, nk); used.add(nk); moved = true;
+    }
+    if (moved) quietSave();
+    return out;
+  }
   let ovSig = '';
   function overlay(force) {
     if (!N.data) return;
     const sig = JSON.stringify([S.fu || {}, (S.pend || []).filter(e => e.state === 'todo')]) + N.mtime;
     if (!force && sig === ovSig) return; ovSig = sig;
-    const td = tday(), fu = S.fu || {}, pend = (S.pend || []).filter(e => e.state === 'todo');
+    const td = tday(), fu = S.fu || {}, pend = (S.pend || []).filter(e => e.state === 'todo'), idx = fuIndex();
     for (const p of N.data.list) {
       if (!p._x) { p._x = {}; for (const h of [...FU_H, ...PEND_H]) p._x[h] = p[h] ?? null; }
       else for (const h in p._x) p[h] = p._x[h];
-      const f = fu[nkey(p.Name)];
+      const f = idx.has(p) ? fu[idx.get(p)] : null;
       if (f) for (const h in f) {
+        if (h[0] === '_') continue;
         const v = f[h];
         if (/date|check-in/i.test(h)) p[h] = Math.max(typeof p[h] === 'number' ? p[h] : 0, +v || 0) || null;
         else if (/^Nudge/.test(h)) p[h] = T_.yes(p[h]) || T_.yes(v) ? 'Y' : null;
@@ -117,8 +142,8 @@
     }
   }
   function fuSet(p, label, vals) {
-    S.fu = S.fu || {}; const k = nkey(p.Name);
-    S.fu[k] = { ...(S.fu[k] || {}), ...vals };
+    S.fu = S.fu || {}; const k = pid(p);
+    S.fu[k] = { ...(S.fu[k] || {}), ...vals, _n: nkey(p.Name), _c: coKey(p.Company) };
     save(); N.undo.push({ job: 1, label, at: Date.now() }); N.redo = [];
     overlay(true); render(); toast(label, 1);
   }
@@ -553,7 +578,7 @@
     const co = val('Company').value.trim(), nt = el('nf-tier').value, oldTier = co ? N.T.map.get(co.toLowerCase()) || '' : '';
     if (N.hasTiers && co && nt !== oldTier) edits.push(...tierEdits(co, nt));
     closeM();
-    if (Object.keys(fuVals).length) { S.fu = S.fu || {}; const k = nkey(name); S.fu[k] = { ...(S.fu[k] || {}), ...fuVals }; save(); if (!edits.length) { N.undo.push({ job: 1, label: `Saved ${name.split(' ')[0]}.`, at: Date.now() }); N.redo = []; overlay(true); render(); toast(`Saved ${name.split(' ')[0]}.`, 1); } else overlay(true); }
+    if (Object.keys(fuVals).length) { S.fu = S.fu || {}; const who = { Name: name, Company: val('Company').value.trim(), 'LinkedIn URL': val('LinkedIn URL').value.trim() }, k = pid(who); S.fu[k] = { ...(S.fu[k] || {}), ...fuVals, _n: nkey(name), _c: coKey(who.Company) }; save(); if (!edits.length) { N.undo.push({ job: 1, label: `Saved ${name.split(' ')[0]}.`, at: Date.now() }); N.redo = []; overlay(true); render(); toast(`Saved ${name.split(' ')[0]}.`, 1); } else overlay(true); }
     if (edits.length) commit(isNew ? `Added ${name}.` : `Saved ${name.split(' ')[0]}.`, uniq(edits));
   }
 

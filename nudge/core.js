@@ -237,7 +237,7 @@ const Tracker = (() => {
   }
   const INPUTS = ['Name', 'Company', 'Role', 'Location', 'LinkedIn URL', 'Relation', 'Intro via', 'Batch', 'Date sent', 'Connected?', 'Connected date',
     'Nudge 1 sent?', 'Nudge 1 date', 'Nudge 2 sent?', 'Nudge 2 date', 'Nudge 3 sent?', 'Nudge 3 date', 'Referrals', 'First referral date',
-    'Call / chat held?', 'Call date', 'Last check-in', 'Pause follow-ups?', 'Notes', 'Connection message', 'Warmth', 'Reply speed', 'Accepted?'];
+    'Call / chat held?', 'Call date', 'Last check-in', 'Pause follow-ups?', 'Notes', 'Connection message', 'Warmth', 'Reply speed', 'Accepted?', 'In touch?'];
   // Other names for the same columns, most specific first. Matching ignores case and extra spaces.
   const ALIASES = {
     'Date sent': ['Date Request Sent', 'Request Sent', 'Date Sent', 'Date Messaged', 'Date', 'Sent'],
@@ -247,6 +247,7 @@ const Tracker = (() => {
     'Warmth': ['Warmth Score', 'Warmth (1-5)', 'Warmth'],
     'Reply speed': ['Reply Speed (days)', 'Reply Speed', 'Days to Reply'],
     'Notes': ['Note'],
+    'In touch?': ['In Touch', 'In Contact', 'Active Contact', 'Long Term Contact', 'Long-term Contact', 'Regular Contact', 'Keep In Touch', 'Close Contact'],
     'Accepted?': ['Accepted Req Not Replied', 'Accepted Request Not Replied', 'Accepted, Not Replied', 'Accepted Not Replied', 'Accepted Request', 'Connection Accepted', 'Accepted'],
   };
   const norm = (h) => String(h).trim().toLowerCase().replace(/\s+/g, ' ');
@@ -276,7 +277,7 @@ const Tracker = (() => {
     for (const h of INPUTS) if (!col[h] && byNorm[norm(h)]) col[h] = byNorm[norm(h)][1];
     for (const [h, alts] of Object.entries(ALIASES)) if (!col[h]) { const a = alts.find((x) => byNorm[norm(x)]); if (a) { col[h] = byNorm[norm(a)][1]; alias[h] = byNorm[norm(a)][0]; } }
     // Last resort: a header that merely contains a telling word, e.g. "Warmth (1–5 scale)" or "First reply on".
-    const LOOSE = { 'Warmth': /warmth/, 'Connected date': /first ?reply|repl(y|ied) (date|on)/, 'Date sent': /request sent|date sent|sent on/, 'Reply speed': /reply speed|days to (reply|respond)/, 'Accepted?': /accept/ };
+    const LOOSE = { 'Warmth': /warmth/, 'Connected date': /first ?reply|repl(y|ied) (date|on)/, 'Date sent': /request sent|date sent|sent on/, 'Reply speed': /reply speed|days to (reply|respond)/, 'Accepted?': /accept/, 'In touch?': /in touch|in contact|active contact|long.?term|regular contact/ };
     for (const [h, re] of Object.entries(LOOSE)) if (!col[h]) { const k = Object.keys(byNorm).find((x) => re.test(x)); if (k) { col[h] = byNorm[k][1]; alias[h] = byNorm[k][0]; } }
     let maxCol = 0; for (const c of head.keys()) { let n = 0; for (const ch of c) n = n * 26 + (ch.charCodeAt(0) - 64); maxCol = Math.max(maxCol, n); }
     if (!col.Name) throw new Error('The Contacts tab needs a "Name" column in row 1.');
@@ -311,7 +312,10 @@ const Tracker = (() => {
     const nbg = cd ? ['Nudge 1 date', 'Nudge 2 date', 'Nudge 3 date'].filter((h) => n(h) && n(h) <= cd).length : null;
     const last = Math.max(sent, cd, n('Nudge 1 date'), n('Nudge 2 date'), n('Nudge 3 date'), n('First referral date'), n('Call date'), n('Last check-in')) || null;
     let stage = 'Waiting';
+    // "In touch": people you talk to regularly. Shown as a good thing, and never nudged.
+    const inTouch = Y('In touch?');
     if (Y('Pause follow-ups?')) stage = 'Paused';
+    else if (inTouch) stage = 'In touch';
     else if (refs > 0) stage = 'Referrer';
     else if (replied) stage = 'Replied';
     else if (accepted && fs < 3) stage = 'Accepted';
@@ -338,7 +342,7 @@ const Tracker = (() => {
       + (Y('Call / chat held?') ? S.wcall : 0)
       + (['Alumni', 'Warm intro', 'Met in person', 'Inbound'].includes(rel) ? S.wwarm : 0)
       + (tier === 'Tier 1' ? S.wt1 : tier === 'Tier 2' ? S.wt2 : tier === 'Tier 3' ? S.wt3 : 0);
-    return Object.assign(p, { green: replied, accepted, warmth, refs, fs, dtc, nbg, last, stage, next, action, status, tier, score, overdue: next !== null && next < today ? today - next : 0 });
+    return Object.assign(p, { green: replied || inTouch, inTouch, accepted: accepted || inTouch, warmth, refs, fs, dtc, nbg, last, stage, next, action, status, tier, score, overdue: next !== null && next < today ? today - next : 0 });
   }
 
   return { todaySerial, toDate, settings, tiers, people, derive, INPUTS, DATES, yes, parseDate, colName: (n) => { let s = ''; while (n > 0) { const m = (n - 1) % 26; s = String.fromCharCode(65 + m) + s; n = Math.floor((n - 1) / 26); } return s; } };

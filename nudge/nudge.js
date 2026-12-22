@@ -93,7 +93,7 @@
   // still count: the later of the two wins. Replies and referrals belong in Excel: they're written there,
   // or held here until Excel closes the file. A value you changed yourself in Excel is never written over.
   const FU_H = ['Nudge 1 sent?', 'Nudge 1 date', 'Nudge 2 sent?', 'Nudge 2 date', 'Nudge 3 sent?', 'Nudge 3 date', 'Last check-in', 'Pause follow-ups?'];
-  const PEND_H = ['Connected?', 'Connected date', 'Referrals', 'First referral date', 'Accepted?'];
+  const PEND_H = ['Connected?', 'Connected date', 'Referrals', 'First referral date', 'Accepted?', 'In touch?'];
   const nkey = n => String(n ?? '').trim().toLowerCase().replace(/\s+/g, ' ');
   const quietSave = () => { lastStr = JSON.stringify(S); sync(); }; // bookkeeping that shouldn't become an undo step
   let ovSig = '';
@@ -261,6 +261,8 @@
     const f = first(p);
     if (kind === 'nudge') { const k = p.fs + 1; if (k > 3) return; fuSet(p, `Logged nudge #${k} to ${f}.`, { [`Nudge ${k} sent?`]: 'Y', [`Nudge ${k} date`]: tday() }); }
     else if (kind === 'checkin') fuSet(p, `Checked in with ${f}.`, { 'Last check-in': tday() });
+    else if (kind === 'touch') dataAct(p, `${f} is marked In touch. No more nudges for them.`, [['In touch?', 'Yes']]);
+    else if (kind === 'untouch') dataAct(p, `${f} is back on the follow-up list.`, [['In touch?', null]]);
     else if (kind === 'pause') fuSet(p, `Leaving ${f} alone.`, { 'Pause follow-ups?': 'Y' });
     else if (kind === 'unpause') fuSet(p, `${f} is back on the list.`, { 'Pause follow-ups?': null });
     else if (kind === 'accept') dataAct(p, `${f} accepted your request.`, [['Accepted?', 'Yes']]);
@@ -357,7 +359,7 @@
       <div><b>${esc(p.Name)}</b> <span class="nx-chip nx-${esc((p.status || p.stage).replace(' ', ''))}">${esc(when)}</span></div>
       <div class="m">${esc([p.Role, p.Company].filter(Boolean).join(' at '))}${p.Relation ? ' · ' + esc(p.Relation) : ''}${li}</div>
       <div style="margin-top:4px">${p.action ? `Send: <b>${esc(p.action)}</b>` : p.stage === 'Paused' ? 'Left alone' : 'Nothing due'} <span class="m">(${esc(last)})</span> ${jobsChip(p)}</div></div>
-      <div class="nx-acts">${main}<button class="g" onclick="NX.edit(${p.row})">Open</button><button class="g" onclick="NX.act(${p.row},'pause')" title="No more reminders for this person">Leave alone</button></div></div>`;
+      <div class="nx-acts">${main}${p.inTouch ? `<button class="g" onclick="NX.act(${p.row},'untouch')" title="Start suggesting follow-ups again">Not in touch</button>` : `<button class="g nx-touch" onclick="NX.act(${p.row},'touch')" title="You talk regularly: stop nudging">✓ In touch</button>`}<button class="g" onclick="NX.edit(${p.row})">Open</button><button class="g" onclick="NX.act(${p.row},'pause')" title="No more reminders for this person">Leave alone</button></div></div>`;
   }
   // ---------- Job nudges (from Arachne's own jobs, saved in arachne-data.json) ----------
   const isoSer = v => { const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(v || ''); return m ? Math.round((Date.UTC(+m[1], m[2] - 1, +m[3]) - Date.UTC(1899, 11, 30)) / 864e5) : null; };
@@ -473,7 +475,7 @@
   function people() {
     const r = rows();
     return `<main><div class="bar" style="padding:8px 0 12px"><input id="nx-q" placeholder="🔍 Search name, company, notes" value="${esc(N.pq)}" oninput="NX.pq(this.value)" style="flex:1;max-width:340px">
-      <select onchange="NX.pf('pstage',this.value)"><option value="">Every stage</option>${['Waiting', 'Accepted', 'Replied', 'Referrer', 'Gone quiet', 'Paused'].map(s => `<option ${s === N.pstage ? 'selected' : ''}>${s}</option>`).join('')}</select>
+      <select onchange="NX.pf('pstage',this.value)"><option value="">Every stage</option>${['Waiting', 'Accepted', 'Replied', 'Referrer', 'In touch', 'Gone quiet', 'Paused'].map(s => `<option ${s === N.pstage ? 'selected' : ''}>${s}</option>`).join('')}</select>
       <select onchange="NX.pf('psort',this.value)">${[['next', 'Next nudge'], ['refs', 'Referrals'], ['warmth', 'Warmth'], ['score', 'Value score'], ['name', 'Name'], ['company', 'Company']].map(o => `<option value="${o[0]}" ${N.psort === o[0] ? 'selected' : ''}>Sort: ${o[1]}</option>`).join('')}</select>
       <span class="m" id="nx-count">${r.n} of ${N.data.list.length}</span></div>
       <div class="scr box" style="padding:6px 12px"><table width="100%" class="nx-t"><thead><tr><th>Name</th><th>Company</th>${N.hasTiers ? '<th>Tier</th>' : ''}<th>Stage</th><th>Next nudge</th><th class="nx-num">Nudges</th><th class="nx-num">Warmth</th><th class="nx-num">Referrals</th><th class="nx-num">Value</th></tr></thead><tbody id="nx-body">${r.html}</tbody></table></div></main>`;
@@ -483,7 +485,7 @@
   // ---------- Editor ----------
   const serToISO = s => { if (!s) return ''; const d = T_.toDate(s); return `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}`; };
   const isoToSer = v => { if (!v) return null; const [y, m, d] = v.split('-').map(Number); return Math.round((Date.UTC(y, m - 1, d) - Date.UTC(1899, 11, 30)) / 864e5); };
-  const FLAGS = { 'Connected?': 'Connected date', 'Nudge 1 sent?': 'Nudge 1 date', 'Nudge 2 sent?': 'Nudge 2 date', 'Nudge 3 sent?': 'Nudge 3 date', 'Call / chat held?': 'Call date', 'Pause follow-ups?': null };
+  const FLAGS = { 'Connected?': 'Connected date', 'Nudge 1 sent?': 'Nudge 1 date', 'Nudge 2 sent?': 'Nudge 2 date', 'Nudge 3 sent?': 'Nudge 3 date', 'Call / chat held?': 'Call date', 'Pause follow-ups?': null, 'In touch?': null };
   const fid = h => 'nf-' + h.replace(/\W/g, '');
   function edit(row, pre) {
     if (!N.data) return;
@@ -507,7 +509,7 @@
         ${flag('Connected?')}${date('Connected date')}
         ${flag('Nudge 1 sent?')}${date('Nudge 1 date')}${flag('Nudge 2 sent?')}${date('Nudge 2 date')}${flag('Nudge 3 sent?')}${date('Nudge 3 date')}
         <div><label>Warmth (1–5)</label><input id="nf-Warmth" type="number" min="0" max="5" step="1" value="${isNew ? '' : p.warmth || ''}"></div><div><label>${lab('Referrals')}</label><input id="nf-Referrals" type="number" min="0" step="1" value="${isNew ? esc(v('Referrals') ?? '') : p.refs || ''}"></div>${date('First referral date')}
-        ${flag('Call / chat held?')}${date('Call date')}${date('Last check-in')}${flag('Pause follow-ups?')}
+        ${flag('Call / chat held?')}${date('Call date')}${date('Last check-in')}${flag('In touch?')}${flag('Pause follow-ups?')}
       </div>
       <label class="lb" style="margin-top:12px">Notes</label><textarea id="nf-Notes">${esc(v('Notes') ?? '')}</textarea>
       <label class="lb" style="margin-top:12px">Connection message</label><textarea id="nf-Connectionmessage">${esc(v('Connection message') ?? '')}</textarea>
@@ -738,14 +740,14 @@
       return `<div class="nxc-co"><h3>${esc(k)}</h3><span class="m">${cs.length} ${cs.length === 1 ? 'person' : 'people'}${r ? ` · ${r} referral${r > 1 ? 's' : ''}` : ''}${nj ? ` · <a href="#" onclick="view='board';q=${esc(JSON.stringify(k.toLowerCase()))};render();return false">${nj} job${nj > 1 ? 's' : ''} on your board</a>` : ''}</span></div>` + cs.map(cCard).join(''); }).join('');
   }
   // ---------- Webs: each company is a web; people you reached and jobs you're tracking hang on it ----------
-  const STAGE_COL = { Referrer: '#E0A100', Replied: '#059669', Accepted: '#3B6FE0', Waiting: '#A3AEC2', 'Gone quiet': '#C7CEDB', Paused: '#C7CEDB', 'Job contact': '#7C5CD6' };
+  const STAGE_COL = { Referrer: '#E0A100', Replied: '#059669', Accepted: '#3B6FE0', 'In touch': '#0D9488', Waiting: '#A3AEC2', 'Gone quiet': '#C7CEDB', Paused: '#C7CEDB', 'Job contact': '#7C5CD6' };
   function webHTML(people) {
     const m = new Map(), add = (name, k) => { if (!m.has(k)) m.set(k, { name, people: [], jobs: [] }); return m.get(k); };
     for (const c of people) if (c.company) add(c.company, coKey(c.company)).people.push(c);
     const allJobs = C.src !== 'tracker' && !C.stage && !C.q.trim(); // filtered: only jobs at the companies shown
     for (const j of S.jobs) { if (!j.company) continue; if (allJobs) add(j.company, coKey(j.company)).jobs.push(j); else { const g = m.get(coKey(j.company)); if (g) g.jobs.push(j); } }
     const all = [...m.values()].map(g => {
-      const refs = g.people.reduce((t, c) => t + c.refs, 0), rep = g.people.filter(c => c.stage === 'Replied' || c.refs).length, acc = g.people.filter(c => c.stage === 'Accepted').length;
+      const refs = g.people.reduce((t, c) => t + c.refs, 0), rep = g.people.filter(c => c.stage === 'Replied' || c.stage === 'In touch' || c.refs).length, acc = g.people.filter(c => c.stage === 'Accepted').length;
       return { ...g, n: g.people.length + g.jobs.length, refs, rep, acc, warm: refs ? 'gold' : rep ? 'green' : acc ? 'blue' : 'cold' };
     }).sort((a, b) => b.n - a.n || b.refs - a.refs || a.name.localeCompare(b.name));
     if (!all.length) return `<div class="empty" style="grid-column:1/-1"><b>No companies to draw yet.</b><p class="m">Add people to your tracker or jobs to your board.</p></div>`;
@@ -817,21 +819,21 @@
         <g class="nxw-web"><path class="sp" d="${d}"/><path class="th" d="${thr}"/>${anc ? `<path class="an" d="${anc}"/>` : ''}<circle class="nxw-hub" cx="${f(g.x)}" cy="${f(g.y)}" r="${g.small ? 2 : 3}"/>${dots}</g>
         <text x="${f(g.x)}" y="${f(g.y + g.r + (g.small ? 12 : 17))}" class="nxw-t">${esc(label)}</text>${g.small ? '' : `<text x="${f(g.x)}" y="${f(g.y + g.r + 30)}" class="nxw-s">${sub}</text>`}</g>`;
     };
-    const legend = [['Referrer', 'Referred you'], ['Replied', 'Replied'], ['Accepted', 'Accepted, no reply'], ['Waiting', 'Waiting']].map(([k, l]) => `<span><i style="background:${STAGE_COL[k]}"></i>${l}</span>`).join('') + '<span><i class="j"></i>Job applied</span><span><i class="j saved"></i>Job saved</span>';
+    const legend = [['Referrer', 'Referred you'], ['Replied', 'Replied'], ['In touch', 'In touch'], ['Accepted', 'Accepted, no reply'], ['Waiting', 'Waiting']].map(([k, l]) => `<span><i style="background:${STAGE_COL[k]}"></i>${l}</span>`).join('') + '<span><i class="j"></i>Job applied</span><span><i class="j saved"></i>Job saved</span>';
     return `<div class="nxw" style="grid-column:1/-1"><div class="nxw-leg">${legend}<span class="m" style="margin-left:auto">Gold: referrals · green: replies · small webs: one person or job. Hover for names.</span></div>
       <svg viewBox="${f(x0)} ${f(y0)} ${f(x1 - x0)} ${f(y1 - y0)}" class="nxw-svg" style="max-height:${Math.max(460, Math.min(1500, y1 - y0))}px">${list.map(one).join('')}</svg>
       ${rest ? `<p class="m" style="text-align:center">${rest} more compan${rest === 1 ? 'y' : 'ies'} not drawn. Search or use Cards to see them.</p>` : ''}</div>`;
   }
   function contacts() {
     overlay();
-    const all = allContacts(), n = all.length, tr = all.filter(c => c.kind === 'person').length, rep = all.filter(c => c.stage === 'Replied' || c.refs).length, refs = all.reduce((t, c) => t + c.refs, 0), cos = new Set(all.map(c => c.company).filter(Boolean)).size;
+    const all = allContacts(), n = all.length, tr = all.filter(c => c.kind === 'person').length, rep = all.filter(c => c.stage === 'Replied' || c.stage === 'In touch' || c.refs).length, touch = all.filter(c => c.p && c.p.inTouch).length, refs = all.reduce((t, c) => t + c.refs, 0), cos = new Set(all.map(c => c.company).filter(Boolean)).size;
     const seg = (k, opts) => `<span class="nxc-seg">${opts.map(([v, l]) => `<button class="${C[k] === v ? 'on' : ''}" onclick="NX.cset('${k}',${JSON.stringify(v).replace(/"/g, '&quot;')})">${l}</button>`).join('')}</span>`;
     const note = api() && N.mode !== 'ready' ? `<div class="sub" style="margin:0 24px 14px">Connect your Excel tracker on the <a href="#" onclick="NX.show('today');return false">Nudge</a> page to see everyone you've reached out to here.</div>` : '';
     return `<div class="nxc-top"><h2>Network</h2>${N.mode === 'ready' ? `<button class="p" onclick="NX.edit()">＋ Add someone</button>` : ''}<span style="flex:1"></span><span class="nxc-seg">${[['web', '🕸 Webs'], ['cards', 'Cards'], ['company', 'By company']].map(([v, l]) => `<button class="${(C.web ? 'web' : C.group ? 'company' : 'cards') === v ? 'on' : ''}" onclick="NX.cview('${v}')">${l}</button>`).join('')}</span></div>
-      <div class="nxc-stats">${[[n, 'people'], ...(N.data && N.data.col['Accepted?'] ? [[all.filter(c => c.stage === 'Accepted').length, 'accepted, no reply']] : []), [rep, 'replied'], [refs, 'referrals'], [cos, 'companies'], [tr, 'from your tracker']].map(x => `<div class="nxc-stat"><b>${x[0]}</b><span>${x[1]}</span></div>`).join('')}</div>${note}
+      <div class="nxc-stats">${[[n, 'people'], ...(N.data && N.data.col['Accepted?'] ? [[all.filter(c => c.stage === 'Accepted').length, 'accepted, no reply']] : []), [rep, 'replied'], ...(touch ? [[touch, 'in touch']] : []), [refs, 'referrals'], [cos, 'companies'], [tr, 'from your tracker']].map(x => `<div class="nxc-stat"><b>${x[0]}</b><span>${x[1]}</span></div>`).join('')}</div>${note}
       <div class="nxc-bar"><input id="nxc-q" placeholder="🔍 Search name, company, role, notes" value="${esc(C.q)}" oninput="NX.cq(this.value)">
         ${seg('src', [['', 'Everyone'], ['tracker', 'Tracker'], ['jobs', 'Linked to jobs']])}
-        <select onchange="NX.cset('stage',this.value)"><option value="">Every stage</option>${['Waiting', 'Accepted', 'Replied', 'Referrer', 'Gone quiet', 'Paused', 'Job contact'].map(x => `<option ${C.stage === x ? 'selected' : ''}>${x}</option>`).join('')}</select>
+        <select onchange="NX.cset('stage',this.value)"><option value="">Every stage</option>${['Waiting', 'Accepted', 'Replied', 'Referrer', 'In touch', 'Gone quiet', 'Paused', 'Job contact'].map(x => `<option ${C.stage === x ? 'selected' : ''}>${x}</option>`).join('')}</select>
         <select onchange="NX.cset('sort',this.value)">${[['value', 'Most valuable'], ['recent', 'Recently in touch'], ['warmth', 'Warmest'], ['name', 'Name'], ['company', 'Company']].map(o => `<option value="${o[0]}" ${C.sort === o[0] ? 'selected' : ''}>Sort: ${o[1]}</option>`).join('')}</select>
         <span class="m" id="nxc-n">${cFiltered().length} shown</span></div>
       <div class="nxc-grid" id="nxc-body">${cBody()}</div>`;

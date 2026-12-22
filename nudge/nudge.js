@@ -197,9 +197,27 @@
   async function fresh() { const r = await api().read(); N.locked = r.locked; return X.open(r.bytes); } // always edit the newest copy, so Excel's saved edits survive
   async function snapshot(force) { if (!force && Date.now() - N.lastSnap < 10 * 60e3) return; await api().snap(); N.lastSnap = Date.now(); }
   async function writeOut(book) { N.writing = true; try { N.mtime = await api().write(await X.save(book)); } finally { N.writing = false; } }
+  // Rows move when you sort or insert in Excel. Before writing, make sure each row still holds the person the
+  // edit is for (by name, in the newest copy of the file); follow them if they moved, and stop if they're gone.
+  async function placeRows(book, edits) {
+    const mine = edits.filter(e => e.sheet === N.sheet && e.who !== undefined && e.who !== null && +String(e.ref).replace(/^[A-Z]+/, '') > 1);
+    if (!mine.length) return edits;
+    const g = await X.grid(book, N.sheet), nameCol = N.data.col.Name, map = new Map();
+    let last = 1; for (const r of g.keys()) last = Math.max(last, r);
+    for (const row of new Set(mine.map(e => +String(e.ref).replace(/^[A-Z]+/, '')))) {
+      const who = mine.find(e => +String(e.ref).replace(/^[A-Z]+/, '') === row).who, cur = (g.get(row) || new Map()).get(nameCol);
+      if (who === '') { if (cur === undefined || cur === null || String(cur).trim() === '') continue; map.set(row, ++last); continue; } // new person: next truly empty row
+      if (nkey(cur) === nkey(who)) continue;
+      const hits = [...g].filter(([r, m]) => r > 1 && nkey(m.get(nameCol)) === nkey(who)).map(([r]) => r);
+      if (hits.length !== 1) { toast(`${who} isn't on row ${row} anymore${hits.length ? ' and appears more than once' : ''}, so nothing was saved. The file was reloaded; try again.`); await load(); return null; }
+      map.set(row, hits[0]);
+    }
+    return map.size ? edits.map(e => { const m = /^([A-Z]+)(\d+)$/.exec(e.ref), r = m && map.get(+m[2]); return r && e.sheet === N.sheet ? { ...e, ref: m[1] + r } : e; }) : edits;
+  }
   function commit(label, edits, fromRedo, pend) {
     return queue(async () => {
       const book = await fresh(); if (!writable()) return;
+      edits = await placeRows(book, edits); if (!edits) return;
       const before = [];
       for (const e of edits) before.push({ sheet: e.sheet, ref: e.ref, raw: await X.rawCell(book, e.sheet, e.ref) });
       await snapshot(false);
@@ -252,7 +270,7 @@
     const c = colFor(h), out = [];
     if (N.newCols[h] && !N.data.col[h]) out.push({ sheet: N.sheet, ref: c + '1', value: h });
     if (v === 'Y' && N.data.alias[h]) v = 'Yes'; // e.g. the "Response" column holds Yes, not Y
-    out.push({ sheet: N.sheet, ref: c + p.row, value: v, date: T_.DATES.has(h) });
+    out.push({ sheet: N.sheet, ref: c + p.row, value: v, date: T_.DATES.has(h), who: p.isNew ? '' : p.Name ?? null });
     return out;
   };
   const byRow = r => N.data && N.data.list.find(p => p.row === +r);
@@ -520,7 +538,7 @@
     const p = row ? byRow(row) : null, isNew = !p;
     const val = h => el(fid(h));
     const name = val('Name').value.trim(); if (!name) { toast('A name, at least.'); return; }
-    const edits = [], tgt = isNew ? { row: N.data.firstEmpty } : p;
+    const edits = [], tgt = isNew ? { row: N.data.firstEmpty, isNew: true } : p;
     const cur0 = h => (isNew ? null : p[h]);
     const fuVals = {};
     const put = (h, nv) => { if (same(cur0(h), nv)) return; if (FU_H.includes(h)) fuVals[h] = nv; else edits.push(...E(tgt, h, nv)); };

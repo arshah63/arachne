@@ -774,7 +774,7 @@
     const all = allContacts(), n = all.length, tr = all.filter(c => c.kind === 'person').length, rep = all.filter(c => c.stage === 'Replied' || c.refs).length, refs = all.reduce((t, c) => t + c.refs, 0), cos = new Set(all.map(c => c.company).filter(Boolean)).size;
     const seg = (k, opts) => `<span class="nxc-seg">${opts.map(([v, l]) => `<button class="${C[k] === v ? 'on' : ''}" onclick="NX.cset('${k}',${JSON.stringify(v).replace(/"/g, '&quot;')})">${l}</button>`).join('')}</span>`;
     const note = api() && N.mode !== 'ready' ? `<div class="sub" style="margin:0 24px 14px">Connect your Excel tracker on the <a href="#" onclick="NX.show('today');return false">Nudge</a> page to see everyone you've reached out to here.</div>` : '';
-    return `<div class="nxc-top"><h2>Contacts</h2>${N.mode === 'ready' ? `<button class="p" onclick="NX.edit()">＋ Add someone</button>` : ''}</div>
+    return `<div class="nxc-top"><h2>Network</h2>${N.mode === 'ready' ? `<button class="p" onclick="NX.edit()">＋ Add someone</button>` : ''}</div>
       <div class="nxc-stats">${[[n, 'people'], ...(N.data && N.data.col['Accepted?'] ? [[all.filter(c => c.stage === 'Accepted').length, 'accepted, no reply']] : []), [rep, 'replied'], [refs, 'referrals'], [cos, 'companies'], [tr, 'from your tracker']].map(x => `<div class="nxc-stat"><b>${x[0]}</b><span>${x[1]}</span></div>`).join('')}</div>${note}
       <div class="nxc-bar"><input id="nxc-q" placeholder="🔍 Search name, company, role, notes" value="${esc(C.q)}" oninput="NX.cq(this.value)">
         ${seg('src', [['', 'Everyone'], ['tracker', 'Tracker'], ['jobs', 'Linked to jobs']])}

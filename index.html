@@ -17,8 +17,8 @@ button.p{background:var(--ac);color:#fff;border:0;font-weight:600}button.p:hover
 button.g{border:0;background:none;padding:2px 7px;color:var(--mut)}button.g:hover{color:var(--tx)}
 textarea{width:100%;min-height:80px;resize:vertical}
 table{border-collapse:collapse}td{padding:9px 8px;border-bottom:1px solid var(--bd);vertical-align:top}
-.shell{display:grid;grid-template-columns:240px 1fr;min-height:100vh}.content{min-width:0}
-.side{position:sticky;top:0;height:100vh;display:flex;flex-direction:column;gap:8px;padding:22px 14px;background:var(--side);color:#fff;border-right:1px solid rgba(255,255,255,.06)}
+.shell{display:grid;grid-template-columns:var(--sw,240px) 1fr;min-height:100vh}.shell.drag{user-select:none;cursor:col-resize}.content{min-width:0}
+.side{position:sticky;top:0;height:100vh;min-width:0;overflow:hidden;display:flex;flex-direction:column;gap:8px;padding:22px 14px;background:var(--side);color:#fff;border-right:1px solid rgba(255,255,255,.06)}
 .logo{font-family:var(--serif);font-weight:700;font-size:23px;letter-spacing:.01em;display:flex;gap:10px;align-items:center;padding:0 6px 12px;color:#fff}.mk{width:32px;height:32px;flex:none}
 .side button{background:transparent;border:1px solid rgba(255,255,255,.18);color:#fff}.side button:hover:not(:disabled){border-color:rgba(255,255,255,.45)}
 .side button.p{background:var(--ac);border:0}.side button.p:hover:not(:disabled){background:var(--ach);border:0}
@@ -28,7 +28,15 @@ table{border-collapse:collapse}td{padding:9px 8px;border-bottom:1px solid var(--
 .side nav button:hover:not(:disabled){background:rgba(255,255,255,.07);border:0;color:#fff}
 .side nav button.on{background:rgba(255,255,255,.11);color:#fff;box-shadow:inset 3px 0 0 #FF4D5E}
 .ic{width:18px;height:18px;flex:none}
-.sp{flex:1}.tools{display:flex;gap:6px}.tools button{flex:1;padding:6px}
+.sp{flex:1}.tools{display:flex;gap:6px}
+.side{position:sticky}.side .logo{position:relative}.sbt{margin-left:auto;color:rgba(255,255,255,.55)!important;border:0!important;font-size:16px;padding:2px 6px!important}.sbt:hover{color:#fff!important}
+.rsz{position:absolute;top:0;right:-3px;width:7px;height:100%;cursor:col-resize;z-index:5}.rsz:hover,.drag .rsz{background:linear-gradient(90deg,transparent 2px,rgba(108,147,245,.6) 2px,rgba(108,147,245,.6) 4px,transparent 4px)}
+.side nav button{position:relative;white-space:nowrap}.side nav button.dragging{opacity:.4}.side nav button.over-top{box-shadow:inset 0 2px 0 #6C93F5}.side nav button.over-bot{box-shadow:inset 0 -2px 0 #6C93F5}
+.side .sl{overflow:hidden;text-overflow:ellipsis}
+.shell.mini .side{padding:22px 10px}.shell.mini .sl,.shell.mini #st{display:none}.shell.mini .logo{flex-direction:column;padding:0 0 12px;gap:8px}.shell.mini .sbt{margin:0}
+.shell.mini .side nav button{justify-content:center;padding:10px 0}.shell.mini .side nav .nx-badge{position:absolute;top:3px;right:6px;font-size:9px;padding:0 4px;min-width:0}
+.shell.mini .tools{flex-direction:column}.shell.mini .tools #ub{font-size:0}.shell.mini .tools #ub::before{content:'↶';font-size:14px}
+.tools button{flex:1;padding:6px}
 .chip{font-size:12px;color:rgba(255,255,255,.75);padding:6px 10px;border-radius:8px;background:rgba(255,255,255,.08);text-align:center}
 .bar{display:flex;flex-wrap:wrap;gap:8px;padding:22px 24px 10px;align-items:center}#q{min-width:220px;flex:1;max-width:340px}
 main{padding:0 24px 40px}
@@ -136,7 +144,7 @@ mark{background:#FDE68A;color:#000;border-radius:3px}.ok{color:#059669}.no{color
 .nx-foot{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;border-top:1px solid var(--bd);padding-top:12px}
 @media print{body>*:not(.nx-present){display:none!important}.nx-present{position:static;padding:0}.nx-foot .ra{display:none}}
 </style></head><body>
-<div class="shell"><aside class="side"><div class="logo"><svg class="mk" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="9" fill="#2F5BD3"/><g fill="none" stroke="#fff" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M16 4v24M4 16h24M7.5 7.5l17 17M24.5 7.5l-17 17"/><path d="M25 16L22.36 22.36 16 25 9.64 22.36 7 16 9.64 9.64 16 7 22.36 9.64Z"/><path d="M20.5 16L19.18 19.18 16 20.5 12.82 19.18 11.5 16 12.82 12.82 16 11.5 19.18 12.82Z"/></g><circle cx="16" cy="16" r="2.3" fill="#FF4D5E"/></svg>Arachne</div><button class="p big" onclick="openAdd()">＋ Add job</button><nav id="nav"></nav><span class="sp"></span><span id="st" class="chip"></span><div class="tools"><button id="ub" onclick="undo()" title="Undo (Ctrl+Z)">↶ Undo</button><button id="rb" onclick="redoIt()" title="Redo (Ctrl+Y)">↷</button><button onclick="toggleTheme()" title="Theme">🌓</button></div></aside><div class="content"><div id="app"></div></div></div><div id="toast" hidden></div><div id="modal"></div>
+<div class="shell" id="shell"><aside class="side"><div class="logo"><svg class="mk" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="9" fill="#2F5BD3"/><g fill="none" stroke="#fff" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M16 4v24M4 16h24M7.5 7.5l17 17M24.5 7.5l-17 17"/><path d="M25 16L22.36 22.36 16 25 9.64 22.36 7 16 9.64 9.64 16 7 22.36 9.64Z"/><path d="M20.5 16L19.18 19.18 16 20.5 12.82 19.18 11.5 16 12.82 12.82 16 11.5 19.18 12.82Z"/></g><circle cx="16" cy="16" r="2.3" fill="#FF4D5E"/></svg><span class="sl">Arachne</span><button class="g sbt" onclick="sideToggle()" title="Collapse sidebar (Ctrl+\)" aria-label="Collapse sidebar">«</button></div><button class="p big" onclick="openAdd()" title="Add job (N)">＋<span class="sl"> Add job</span></button><nav id="nav"></nav><span class="sp"></span><span id="st" class="chip"></span><div class="tools"><button id="ub" onclick="undo()" title="Undo (Ctrl+Z)">↶ Undo</button><button id="rb" onclick="redoIt()" title="Redo (Ctrl+Y)">↷</button><button onclick="toggleTheme()" title="Theme">🌓</button></div><div class="rsz" id="rsz" title="Drag to resize · double-click to reset"></div></aside><div class="content"><div id="app"></div></div></div><div id="toast" hidden></div><div id="modal"></div>
 <script>
 /* ===== helpers & state ===== */
 const $=s=>document.querySelector(s),uid=()=>Math.random().toString(36).slice(2,9),
@@ -263,7 +271,26 @@ function scan(text,title,url){text=(text||'').replace(/\r/g,'');
 async function scanAI(text){const s=window.claude&&await claude.use('sample');if(!s)throw 0;
  return s.json('Extract job posting data. Reply ONLY JSON with keys: title, company, location, work (remote|hybrid|onsite|""), salary, type, exp, tags (array of up to 15 required skills), summary (max 2 sentences). Posting:\n'+text.slice(0,12000))}
 /* ===== navigation / render ===== */
-function nav(){const I={"board": "<rect x=\"3\" y=\"3\" width=\"5\" height=\"18\" rx=\"1\"/><rect x=\"10\" y=\"3\" width=\"5\" height=\"12\" rx=\"1\"/><rect x=\"17\" y=\"3\" width=\"4\" height=\"8\" rx=\"1\"/>", "dashboard": "<path d=\"M4 20V10M10 20V4M16 20v-7M2 20h20\"/>", "contacts": "<circle cx=\"9\" cy=\"8\" r=\"3.5\"/><path d=\"M2.5 20c.8-3.6 3.4-5.5 6.5-5.5s5.7 1.9 6.5 5.5\"/><path d=\"M16 4.6a3.5 3.5 0 010 6.8M18 14.8c2 .7 3.3 2.4 3.8 5.2\"/>", "resumes": "<path d=\"M6 3h8l5 5v13H6z\"/><path d=\"M14 3v5h5M9 13h6M9 17h6\"/>", "nudge": "<path d=\"M5 12h3M3 8.5h5M5 15.5h3\"/><path d=\"M11 6l9 6-9 6z\"/>", "settings": "<path d=\"M4 6h10M18 6h2M4 12h2M10 12h10M4 18h12M20 18h0\"/><circle cx=\"16\" cy=\"6\" r=\"2\"/><circle cx=\"8\" cy=\"12\" r=\"2\"/><circle cx=\"18\" cy=\"18\" r=\"2\"/>"};$('#nav').innerHTML=Object.keys(I).map(v=>`<button class="${v==view?'on':''}" onclick="view='${v}';render()"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${I[v]}</svg>${(v=="contacts"?"Network":v[0].toUpperCase()+v.slice(1))}${v=='nudge'&&window.NX&&NX.due()?`<span class="nx-badge" title="Waiting on you today">${NX.due()}</span>`:''}</button>`).join('')}
+/* ===== sidebar: collapse, resize, reorder (remembered, not part of undo) ===== */
+const quietSet=f=>{f(S.set);lastStr=JSON.stringify(S);sync()};
+function navKeys(I){const all=Object.keys(I),o=(S.set.navOrder||[]).filter(k=>all.includes(k));return[...o,...all.filter(k=>!o.includes(k))]}
+function applySide(){const sh=$('#shell');if(!sh)return;const mini=!!S.set.sideMini;sh.classList.toggle('mini',mini);sh.style.setProperty('--sw',(mini?68:Math.max(180,Math.min(380,+S.set.sideW||240)))+'px');const b=$('.sbt');if(b){b.textContent=mini?'»':'«';b.title=(mini?'Expand':'Collapse')+' sidebar (Ctrl+\\)'}}
+function sideToggle(){quietSet(s=>s.sideMini=!s.sideMini);applySide()}
+function sideInit(){const r=$('#rsz'),sh=$('#shell');if(!r||r._on)return;r._on=1;
+ r.addEventListener('pointerdown',e=>{e.preventDefault();r.setPointerCapture(e.pointerId);sh.classList.add('drag');const x0=sh.getBoundingClientRect().left;
+  const mv=ev=>{const w=ev.clientX-x0;if(w<120){if(!S.set.sideMini){S.set.sideMini=true;applySide()}}else{S.set.sideMini=false;S.set.sideW=Math.round(Math.max(180,Math.min(380,w)));applySide()}};
+  const up=()=>{r.removeEventListener('pointermove',mv);r.removeEventListener('pointerup',up);sh.classList.remove('drag');quietSet(()=>{})};
+  r.addEventListener('pointermove',mv);r.addEventListener('pointerup',up)});
+ r.addEventListener('dblclick',()=>{quietSet(s=>{s.sideW=240;s.sideMini=false});applySide()});
+ const n=$('#nav');let from=null;const clr=()=>n.querySelectorAll('.over-top,.over-bot').forEach(b=>b.classList.remove('over-top','over-bot'));
+ n.addEventListener('dragstart',e=>{const b=e.target.closest('button');if(!b)return;from=b.dataset.k;b.classList.add('dragging');e.dataTransfer.effectAllowed='move';e.dataTransfer.setData('text/plain',from)});
+ n.addEventListener('dragover',e=>{const b=e.target.closest('button');if(!b||!from)return;e.preventDefault();clr();const r2=b.getBoundingClientRect();b.classList.add(e.clientY<r2.top+r2.height/2?'over-top':'over-bot')});
+ n.addEventListener('dragleave',e=>{if(!n.contains(e.relatedTarget))clr()});
+ n.addEventListener('drop',e=>{const b=e.target.closest('button');e.preventDefault();if(!b||!from)return;const k=[...n.querySelectorAll('button')].map(x=>x.dataset.k),before=b.classList.contains('over-top');clr();
+  const o=k.filter(x=>x!=from),i=o.indexOf(b.dataset.k)+(before?0:1);if(b.dataset.k!==from)o.splice(i,0,from);else return;quietSet(s=>s.navOrder=o);from=null;nav()});
+ n.addEventListener('dragend',()=>{from=null;clr();n.querySelectorAll('.dragging').forEach(b=>b.classList.remove('dragging'))});
+ addEventListener('keydown',e=>{if((e.ctrlKey||e.metaKey)&&e.key=='\\'){e.preventDefault();sideToggle()}})}
+function nav(){applySide();sideInit();const I={"board": "<rect x=\"3\" y=\"3\" width=\"5\" height=\"18\" rx=\"1\"/><rect x=\"10\" y=\"3\" width=\"5\" height=\"12\" rx=\"1\"/><rect x=\"17\" y=\"3\" width=\"4\" height=\"8\" rx=\"1\"/>", "dashboard": "<path d=\"M4 20V10M10 20V4M16 20v-7M2 20h20\"/>", "contacts": "<circle cx=\"9\" cy=\"8\" r=\"3.5\"/><path d=\"M2.5 20c.8-3.6 3.4-5.5 6.5-5.5s5.7 1.9 6.5 5.5\"/><path d=\"M16 4.6a3.5 3.5 0 010 6.8M18 14.8c2 .7 3.3 2.4 3.8 5.2\"/>", "resumes": "<path d=\"M6 3h8l5 5v13H6z\"/><path d=\"M14 3v5h5M9 13h6M9 17h6\"/>", "nudge": "<path d=\"M5 12h3M3 8.5h5M5 15.5h3\"/><path d=\"M11 6l9 6-9 6z\"/>", "settings": "<path d=\"M4 6h10M18 6h2M4 12h2M10 12h10M4 18h12M20 18h0\"/><circle cx=\"16\" cy=\"6\" r=\"2\"/><circle cx=\"8\" cy=\"12\" r=\"2\"/><circle cx=\"18\" cy=\"18\" r=\"2\"/>"};$('#nav').innerHTML=navKeys(I).map(v=>`<button class="${v==view?'on':''}" draggable="true" data-k="${v}" title="${v=='contacts'?'Network':v[0].toUpperCase()+v.slice(1)}" onclick="view='${v}';render()"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${I[v]}</svg><span class="sl">${(v=="contacts"?"Network":v[0].toUpperCase()+v.slice(1))}</span>${v=='nudge'&&window.NX&&NX.due()?`<span class="nx-badge" title="Waiting on you today">${NX.due()}</span>`:''}</button>`).join('')}
 function render(){nav();save();$('#app').innerHTML=({board:rBoard,dashboard:rDash,nudge:()=>window.rFollow?rFollow():'',contacts:rContacts,resumes:rResumes,settings:rSettings})[view]()}
 function filtered(){let a=S.jobs.filter(j=>(!q||(j.title+j.company+j.tags.join()+j.notes).toLowerCase().includes(q))&&(!F.col||j.col==F.col)&&(!F.work||j.work==F.work)&&(!F.pri||j.star)&&(!F.tag||j.tags.includes(F.tag)));
  const sal=j=>parseFloat((j.salary.match(/\d[\d,.]*/)||[0])[0].replace(/,/g,''))||0;

@@ -124,4 +124,17 @@ function rewrite(href) {
   return href;
 }
 
-module.exports = { read, match, rewrite, _t: { greenhouseRef, leverRef, ashbyRef, workdayRef, smartRef, range } };
+// Some career sites (Tesla's, for one) turn away anything that isn't a person's own browser. Arachne doesn't try to get
+// around that; it only needs to recognise the refusal, so an "Access Denied" page is never read as if it were a job.
+// `status` is the page's HTTP status, `r` what was read from it: { title, text, ld, hint }.
+const REFUSAL = /access (?:is |has been )?denied|request (?:was |has been )?blocked|you have been blocked|don.?t have permission to access|verify (?:that )?you are (?:a )?human|are you a robot|unusual traffic|just a moment|attention required|pardon our interruption|enable javascript and cookies/i;
+function refused(status, r) {
+  if (r.hint || (r.ld || []).some(x => /JobPosting/.test(x))) return false;
+  const text = clean(r.text);
+  if (text.length >= 1500) return false; // a real page that happens to use one of these phrases, or an odd status
+  return [401, 403, 429, 503].includes(status) || REFUSAL.test(clean(r.title) + ' ' + text);
+}
+// The same refusal made by dropping the connection instead of sending a page.
+const droppedBySite = msg => /ERR_(HTTP2_PROTOCOL_ERROR|QUIC_PROTOCOL_ERROR|CONNECTION_RESET|CONNECTION_CLOSED|EMPTY_RESPONSE)/.test(String(msg || ''));
+
+module.exports = { read, match, rewrite, refused, droppedBySite, _t: { greenhouseRef, leverRef, ashbyRef, workdayRef, smartRef, range } };

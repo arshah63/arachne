@@ -726,15 +726,48 @@
     });
   }
 
-  // ---------- job drawer: outreach at this company ----------
-  function jobBox(company) {
+  // ---------- job drawer: your way in at this company ----------
+  // One clear recommendation for this job (who to ask, why, and a message ready to send), then everyone else there.
+  const relRate = () => { const m = {}; for (const p of N.data.list) { const k = relG(p.Relation); if (!k) continue; m[k] = m[k] || [0, 0]; m[k][1]++; if (p.green || p.refs) m[k][0]++; } return m; };
+  function wayIn(l, job) {
+    const applied = job && (!savedCol(colOf(job)) || job.applied);
+    const pick = (f, sort) => l.filter(f).sort(sort)[0];
+    const byWarm = (a, b) => b.refs - a.refs || b.warmth - a.warmth || (b.last || 0) - (a.last || 0);
+    let p, why, kind;
+    if ((p = pick(x => x.refs > 0 && x.stage !== 'Paused', byWarm))) { kind = 'ref'; why = `They've already referred you ${p.refs === 1 ? 'once' : p.refs + ' times'}.`; }
+    else if ((p = pick(x => x.inTouch && x.stage !== 'Paused', byWarm))) { kind = 'ref'; why = 'You two talk regularly.'; }
+    else if ((p = pick(x => x.green && x.stage !== 'Paused', byWarm))) { kind = 'ref'; why = `They replied to you${p.dtc !== null ? ` within ${p.dtc} day${p.dtc === 1 ? '' : 's'}` : ''}${p.warmth ? ` (warmth ${p.warmth}/5)` : ''}.`; }
+    else if ((p = pick(x => x.stage === 'Accepted', (a, b) => (b.last || 0) - (a.last || 0)))) { kind = 'intro'; why = 'They accepted your request but haven\'t replied. A note about a specific role gives them a reason to.'; }
+    if (!p) return null;
+    const first = String(p.Name).trim().split(/\s+/)[0], title = job && job.title ? job.title : 'an open', co = job && job.company || p.Company, link = job && isUrl(job.url) ? ` (${job.url})` : '';
+    const msg = kind === 'intro'
+      ? `Hi ${first}, thanks for connecting! I'm interested in the ${title} role at ${co}${link}. Would you have 10 minutes this week to tell me what the team is like?`
+      : applied
+        ? `Hi ${first}, hope you're doing well! I just applied for the ${title} role at ${co}${link}. If you're comfortable, would you be open to referring me or flagging my application? Happy to send my resume. Thank you!`
+        : `Hi ${first}, hope you're doing well! I'm about to apply for the ${title} role at ${co}${link}. Would you be open to referring me? I can send my resume and a short blurb. Thank you!`;
+    const ask = kind === 'intro' ? 'Message them about this role' : applied ? 'Ask them to refer you or flag your application' : 'Ask for a referral before you apply';
+    return { p, why, ask, msg, tip: !applied && kind === 'ref' ? 'Referrals help most before you apply.' : '' };
+  }
+  function jobBox(company, job) {
     if (!api() || N.mode !== 'ready' || !company) return '';
-    const l = peopleAt(company);
-    if (!l.length) return `<div class="sub m" style="margin-bottom:14px">No outreach logged at ${esc(company)} in your tracker yet. <a href="#" onclick="closeM();NX.edit(0,{Company:${esc(JSON.stringify(String(company)))}});return false">Add someone there</a></div>`;
-    const g = l.filter(p => p.green || p.refs > 0).length, r = l.reduce((s, p) => s + p.refs, 0);
-    return `<div class="sub" style="margin-bottom:14px"><b>Outreach at ${esc(company)}:</b> ${l.length} ${l.length === 1 ? 'person' : 'people'} · ${g} replied · ${r} referral${r === 1 ? '' : 's'}
-      <div style="margin-top:6px">${l.sort((a, b) => b.score - a.score).slice(0, 6).map(p => `<div><a href="#" onclick="closeM();NX.edit(${p.row});return false">${esc(p.Name)}</a> <span class="m">${esc(p.Role || '')}</span> <span class="nx-chip nx-${esc(p.stage.replace(' ', ''))}">${esc(p.stage)}</span>${p.status === 'Late' || p.status === 'Today' ? ` <span class="nx-chip nx-${esc(p.status)}">${esc(p.status === 'Late' ? p.overdue + 'd late' : 'Due today')}</span>` : ''}</div>`).join('')}</div>
-      <p style="margin:8px 0 0"><a href="#" onclick="NX.company(${esc(JSON.stringify(String(company)))});return false">See them in Nudge →</a></p></div>`;
+    const l = peopleAt(company), co = esc(JSON.stringify(String(company)));
+    const addLink = `<a href="#" onclick="closeM();NX.edit(0,{Company:${co}});return false">add someone there</a>`;
+    if (!l.length) return `<div class="nx-way empty"><b>No one at ${esc(company)} yet.</b> <span class="m">A referral is the strongest way in, so find an alumnus or 2nd-degree connection there and ${addLink}.</span></div>`;
+    const g = l.filter(p => p.green || p.refs > 0).length, r = l.reduce((s, p) => s + p.refs, 0), w = wayIn(l, job);
+    N.wayMsg = w ? w.msg : '';
+    let top;
+    if (w) top = `<div class="nx-way-rec"><span class="av nx-av${w.p.refs ? ' top' : ''}">${esc(String(w.p.Name).trim()[0].toUpperCase())}</span><div style="flex:1;min-width:0">
+        <div class="nx-way-ask">${esc(w.ask)}</div><div><b><a href="#" onclick="closeM();NX.edit(${w.p.row});return false">${esc(w.p.Name)}</a></b> <span class="m">${esc(w.p.Role || '')}</span></div>
+        <div class="m">${esc(w.why)}${w.tip ? ' ' + esc(w.tip) : ''}</div>
+        <textarea class="nx-way-msg" id="nx-way-msg" rows="3" oninput="NX.wayEdit(this.value)">${esc(w.msg)}</textarea>
+        <div class="nx-acts" style="justify-content:flex-start;margin-top:6px"><button class="p" onclick="NX.wayCopy(${w.p.row})">Copy message</button>${/^https:\/\//.test(String(w.p['LinkedIn URL'] || '')) ? `<a class="lnk" style="background:var(--bl)" href="${esc(w.p['LinkedIn URL'])}" target="_blank" rel="noopener">Open LinkedIn ↗</a>` : ''}<button onclick="NX.wayDone(${w.p.row})" title="Logs a check-in so Nudge knows you reached out">Mark as sent</button></div></div></div>`;
+    else {
+      const rr = relRate(), best = Object.entries(rr).filter(([, v]) => v[1] >= 3).sort((a, b) => b[1][0] / b[1][1] - a[1][0] / a[1][1])[0];
+      top = `<div class="nx-way-rec"><div><div class="nx-way-ask">No one to ask yet</div><div class="m">${l.length} request${l.length === 1 ? '' : 's'} sent here, none accepted yet. ${best ? `${best[0]} contacts reply most often for you (${Math.round(100 * best[1][0] / best[1][1])}%), so try a couple more of those, or ${addLink}.` : `Try a couple more people there, or ${addLink}.`}</div></div></div>`;
+    }
+    const others = l.filter(p => !w || p !== w.p).sort((a, b) => b.refs - a.refs || (b.green - a.green) || b.score - a.score).slice(0, 5);
+    return `<div class="nx-way"><div class="nx-way-h"><b>Your way in at ${esc(company)}</b><span class="m">${l.length} ${l.length === 1 ? 'person' : 'people'} · ${g} replied · ${r} referral${r === 1 ? '' : 's'}</span></div>${top}
+      ${others.length ? `<div class="nx-way-more">${others.map(p => `<a href="#" onclick="closeM();NX.edit(${p.row});return false" class="nx-way-p"><span class="nx-chip nx-${esc(p.stage.replace(' ', ''))}">${esc(p.stage)}</span> ${esc(p.Name)}</a>`).join('')}${l.length > others.length + (w ? 1 : 0) ? `<a href="#" class="m" onclick="closeM();view='contacts';NX.cweb(${co});return false">all ${l.length} →</a>` : ''}</div>` : ''}</div>`;
   }
 
   // ---------- Contacts: everyone in one place (Excel tracker people + contacts saved inside jobs) ----------
@@ -885,6 +918,9 @@
   window.rFollow = page;
   window.NX = {
     show, act, edit, saveEdit, undo, redo, present, endPresent, restore, pq,
+    wayEdit: v => { N.wayMsg = v; },
+    wayCopy: async row => { const t = N.wayMsg || ''; try { await navigator.clipboard.writeText(t); } catch (e) { const a = el('nx-way-msg'); if (a) { a.select(); document.execCommand('copy'); } } toast('Message copied. Paste it into LinkedIn, then click Mark as sent.'); },
+    wayDone: row => { const p = byRow(row); if (p) fuSet(p, `Reached out to ${first(p)} about this job.`, { 'Last check-in': tday() }); if (typeof drawJob === 'function' && cur) drawJob(); },
     tq, contacts, cq: v => { C.q = v; const b = el('nxc-body'); if (b) b.innerHTML = cBody(); const n = el('nxc-n'); if (n) n.textContent = cFiltered().length + ' shown'; },
     cset: (k, v) => { C[k] = v; render(); },
     cview: v => { C.web = v === 'web'; C.group = v === 'company'; render(); },

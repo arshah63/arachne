@@ -309,6 +309,7 @@
     else if (kind === 'pause') fuSet(p, `Leaving ${f} alone.`, { 'Pause follow-ups?': 'Y' });
     else if (kind === 'unpause') fuSet(p, `${f} is back on the list.`, { 'Pause follow-ups?': null });
     else if (kind === 'accept') dataAct(p, `${f} accepted your request.`, [['Accepted?', 'Yes']]);
+    else if (kind === 'unaccept') dataAct(p, `${f} is back to Waiting.`, [['Accepted?', null]]);
     else if (kind === 'green') dataAct(p, `${f} replied.`, [['Connected?', 'Y'], ...(p['Connected date'] ? [] : [['Connected date', tday()]])]);
     else if (kind === 'ref') dataAct(p, `${f} is at ${p.refs + 1} referral${p.refs ? 's' : ''}.`, [['Referrals', p.refs + 1], ...(p['First referral date'] ? [] : [['First referral date', tday()]]),
       ...(p.green ? [] : [['Connected?', 'Y']]), ...(p.green || p['Connected date'] ? [] : [['Connected date', tday()]])]);
@@ -396,7 +397,7 @@
     const last = p.last ? `last touch ${fmt(p.last)}` : 'no dates on file yet';
     const main = p.stage === 'Waiting' ? `<button class="p" onclick="NX.act(${p.row},'accept')">They accepted</button><button onclick="NX.act(${p.row},'green')">They replied</button>`
       : p.stage === 'Accepted'
-      ? `<button class="p" onclick="NX.act(${p.row},'nudge')">Sent ${p.fs === 2 ? 'last nudge' : 'nudge #' + (p.fs + 1)}</button><button onclick="NX.act(${p.row},'green')">They replied</button>`
+      ? `<button class="p" onclick="NX.act(${p.row},'nudge')">Sent ${p.fs === 2 ? 'last nudge' : 'nudge #' + (p.fs + 1)}</button><button onclick="NX.act(${p.row},'green')">They replied</button>${accMark(p) ? `<button class="g" onclick="NX.act(${p.row},'unaccept')" title="Move them back to Waiting">Not accepted yet</button>` : ''}`
       : `<button class="p" onclick="NX.act(${p.row},'checkin')">Checked in</button><button onclick="NX.act(${p.row},'ref')">+1 referral</button>`;
     return `<div class="nx-card nx-${esc(p.status.replace(' ', ''))}"><div style="flex:1;min-width:0">
       <div><b>${esc(p.Name)}</b> <span class="nx-chip nx-${esc((p.status || p.stage).replace(' ', ''))}">${esc(when)}</span></div>
@@ -530,35 +531,103 @@
   const isoToSer = v => { if (!v) return null; const [y, m, d] = v.split('-').map(Number); return Math.round((Date.UTC(y, m - 1, d) - Date.UTC(1899, 11, 30)) / 864e5); };
   const FLAGS = { 'Connected?': 'Connected date', 'Nudge 1 sent?': 'Nudge 1 date', 'Nudge 2 sent?': 'Nudge 2 date', 'Nudge 3 sent?': 'Nudge 3 date', 'Call / chat held?': 'Call date', 'Pause follow-ups?': null, 'In touch?': null };
   const fid = h => 'nf-' + h.replace(/\W/g, '');
+  // The person editor: header you type into, a clickable "where things stand" path, follow-up tiles, then the details.
+  // Every control writes to a real input with the same id as before, so saving stays one code path.
   function edit(row, pre) {
     if (!N.data) return;
     const p = row ? byRow(row) : null, isNew = !p, r = isNew ? N.data.firstEmpty : p.row;
     const v = h => (isNew ? (pre && pre[h] !== undefined ? pre[h] : h === 'Date sent' ? tday() : null) : p[h]);
-    const lab = h => esc(N.data.alias[h] || h);
-    const text = (h, type = 'text') => `<div><label>${lab(h)}</label><input id="${fid(h)}" type="${type}" value="${esc(v(h) ?? '')}"></div>`;
-    const date = h => `<div><label>${lab(h)}</label><input id="${fid(h)}" type="date" value="${serToISO(v(h))}"></div>`;
-    const flag = h => `<div><label>&nbsp;</label><label class="nx-yn"><input id="${fid(h)}" type="checkbox"${T_.yes(v(h)) ? ' checked' : ''}> ${lab(h).replace('?', '')}</label></div>`;
-    const opts = (h, list) => `<div><label>${esc(h)}</label><select id="${fid(h)}"><option value=""></option>${[...new Set([...list, v(h)].filter(Boolean))].map(o => `<option${o === v(h) ? ' selected' : ''}>${esc(o)}</option>`).join('')}</select></div>`;
+    const hasAcc = !!N.data.col['Accepted?'];
+    const uniqL = a => [...new Set(a.map(x => String(x ?? '').trim()).filter(Boolean))].sort((x, y) => x.localeCompare(y));
+    const L = N.data.list, dl = (id, a) => `<datalist id="${id}">${uniqL(a).map(x => `<option value="${esc(x)}">`).join('')}</datalist>`;
+    const inp = (h, ph, extra = '') => `<input id="${fid(h)}" value="${esc(v(h) ?? '')}" placeholder="${esc(ph)}"${extra}>`;
+    const date = (h, extra = '') => `<input id="${fid(h)}" type="date" value="${serToISO(v(h))}"${extra}>`;
+    const box = (h, on) => `<input id="${fid(h)}" type="checkbox" hidden${on ? ' checked' : ''}>`;
     const tier = !isNew && p.Company ? p.tier : '';
     const nj = !isNew && p.Company ? jobsAt(p.Company) : [];
-    $('#modal').innerHTML = `<div class="ov" onclick="if(event.target==this)closeM()"><div class="md wide"><div class="mh"><h3 style="margin:0">${isNew ? 'Someone new' : esc(p.Name)}</h3><button class="g" onclick="closeM()">✕</button></div>
-      <p class="m">${isNew ? `Goes on the next empty row of "${esc(N.sheet)}". Date sent defaults to today.` : `Row ${r} in "${esc(N.sheet)}" · ${esc(p.stage)} · value ${p.score}`}</p>
-      ${nj.length ? `<div class="sub"><b>Jobs you're tracking at ${esc(p.Company)}:</b> ${nj.map(j => `<a href="#" onclick="closeM();openJob('${j.id}');return false">${esc(j.title || 'Untitled')}</a> <span class="m">(${esc(colName(j.col))})</span>`).join(' · ')}</div>` : ''}
-      <div class="f">
-        ${text('Name')}${text('Company')}
-        <div${N.hasTiers ? '' : ' hidden'}><label>Company tier</label><select id="nf-tier"><option value="">Unrated</option>${['Tier 1', 'Tier 2', 'Tier 3'].map(t => `<option${t === tier ? ' selected' : ''}>${t}</option>`).join('')}</select></div>
-        ${text('Role')}${text('Location')}${text('LinkedIn URL', 'url')}
-        ${opts('Relation', N.lists.rel)}${text('Intro via')}${opts('Batch', N.lists.batch)}${date('Date sent')}
-        ${flag('Connected?')}${date('Connected date')}
-        ${flag('Nudge 1 sent?')}${date('Nudge 1 date')}${flag('Nudge 2 sent?')}${date('Nudge 2 date')}${flag('Nudge 3 sent?')}${date('Nudge 3 date')}
-        <div><label>Warmth (1–5)</label><input id="nf-Warmth" type="number" min="0" max="5" step="1" value="${isNew ? '' : p.warmth || ''}"></div><div><label>${lab('Referrals')}</label><input id="nf-Referrals" type="number" min="0" step="1" value="${isNew ? esc(v('Referrals') ?? '') : p.refs || ''}"></div>${date('First referral date')}
-        ${flag('Call / chat held?')}${date('Call date')}${date('Last check-in')}${flag('In touch?')}${flag('Pause follow-ups?')}
-      </div>
-      <label class="lb" style="margin-top:12px">Notes</label><textarea id="nf-Notes">${esc(v('Notes') ?? '')}</textarea>
-      <label class="lb" style="margin-top:12px">Connection message</label><textarea id="nf-Connectionmessage">${esc(v('Connection message') ?? '')}</textarea>
-      <div class="mf"><button onclick="closeM()">Cancel</button><button class="p" onclick="NX.saveEdit(${isNew ? 0 : p.row})">${isNew ? 'Add to tracker' : 'Save'}</button></div></div></div>`;
-    setTimeout(() => { const e = el('nf-Name'); if (e) e.focus(); });
+    const rels = uniqL(['Alumni', 'Cold', '3rd degree', ...N.lists.rel, v('Relation')]);
+    const warm = isNew ? 0 : p.warmth || 0, refs = isNew ? +(v('Referrals') || 0) || 0 : p.refs || 0;
+    const nud = k => `<div class="nxf-tile" data-f="Nudge ${k} sent?"><span class="nxf-tl">Nudge ${k}</span>${box(`Nudge ${k} sent?`, T_.yes(v(`Nudge ${k} sent?`)))}<button class="nxf-mark" onclick="NX.fFlag('Nudge ${k} sent?',1)">＋ Mark sent</button><span class="nxf-on">${date(`Nudge ${k} date`)}<button class="nxf-x" title="Not sent" onclick="NX.fFlag('Nudge ${k} sent?',0)">✕</button></span></div>`;
+    const li = String(v('LinkedIn URL') || '');
+    $('#modal').innerHTML = `<div class="ov" onclick="if(event.target==this)closeM()"><div class="md nxf" onkeydown="NX.fKey(event)">
+      <div class="nxf-head"><span class="av nx-av nxf-av" id="nxf-av">${esc((String(v('Name') || '?').trim()[0] || '+').toUpperCase())}</span>
+        <div class="nxf-who">${inp('Name', 'Name, or paste their LinkedIn link', ' class="nxf-name" autocomplete="off" oninput="NX.fName(this)"')}
+          <div class="nxf-sub">${inp('Role', 'Role', ' class="nxf-ghost" list="nxf-roles" autocomplete="off"')}<span class="m">at</span>${inp('Company', 'Company', ' class="nxf-ghost" list="nxf-cos" autocomplete="off"')}</div>
+          <div class="m nxf-meta">${isNew ? `New row ${r} in "${esc(N.sheet)}"` : `<span class="nx-chip nx-${esc(p.stage.replace(' ', ''))}">${esc(p.stage)}</span> Row ${r} · value ${p.score}`}${nj.length ? ` · 💼 ${nj.map(j => `<a href="#" onclick="closeM();openJob('${j.id}');return false">${esc(j.title || 'Untitled')}</a>`).join(', ')}` : ''}</div></div>
+        <a id="nxf-li" class="nxf-libtn" href="${/^https:\/\//.test(li) ? esc(li) : '#'}" target="_blank" rel="noopener"${/^https:\/\//.test(li) ? '' : ' hidden'}>in ↗</a><button class="g" onclick="closeM()" title="Close (Esc)">✕</button></div>
+      ${dl('nxf-cos', [...L.map(x => x.Company), ...S.jobs.map(x => x.company)])}${dl('nxf-roles', L.map(x => x.Role))}${dl('nxf-locs', L.map(x => x.Location))}
+
+      <div class="nxf-sec"><div class="nxf-h">Where things stand <span class="m">click a step to move them along, click it again to undo</span></div>
+        <div class="nxf-path" id="nxf-path">
+          <button data-s="0" onclick="NX.fStep(0)"><i></i><b>Request sent</b><span>${date('Date sent', ' onclick="event.stopPropagation()" onchange="NX.fSync()"')}</span></button>
+          ${hasAcc ? `<button data-s="1" onclick="NX.fStep(1)"><i></i><b>Accepted</b><span class="m">no reply yet</span></button>` : ''}
+          <button data-s="2" onclick="NX.fStep(2)"><i></i><b>Replied</b><span>${date('Connected date', ' onclick="event.stopPropagation()"')}</span></button>
+          <button data-s="3" onclick="NX.fStep(3)"><i></i><b>Referred you</b><span class="nxf-cnt" onclick="event.stopPropagation()"><a onclick="NX.fRef(-1)">−</a><input id="nf-Referrals" type="number" min="0" value="${refs || ''}" placeholder="0" oninput="NX.fSync()"><a onclick="NX.fRef(1)">＋</a></span></button>
+        </div>
+        ${hasAcc ? `<input id="nf-Accepted" type="checkbox" hidden${accMark(p) ? ' checked' : ''}>` : ''}${box('Connected?', T_.yes(v('Connected?')))}
+        <div class="nxf-refd" id="nxf-refd"><span class="m">First referral</span> ${date('First referral date')}</div>
+        <div class="nxf-sw"><label class="nxf-tg">${box('In touch?', T_.yes(v('In touch?'))).replace(' hidden', '')}<span></span>In touch <small class="m">you talk regularly, so no nudges</small></label>
+          <label class="nxf-tg">${box('Pause follow-ups?', T_.yes(v('Pause follow-ups?'))).replace(' hidden', '')}<span></span>Leave alone <small class="m">no reminders at all</small></label></div></div>
+
+      <div class="nxf-sec"><div class="nxf-h">Follow-ups</div>
+        <div class="nxf-tiles">${nud(1)}${nud(2)}${nud(3)}
+          <div class="nxf-tile" data-f="Call / chat held?"><span class="nxf-tl">Call / chat</span>${box('Call / chat held?', T_.yes(v('Call / chat held?')))}<button class="nxf-mark" onclick="NX.fFlag('Call / chat held?',1)">＋ Had one</button><span class="nxf-on">${date('Call date')}<button class="nxf-x" title="No call" onclick="NX.fFlag('Call / chat held?',0)">✕</button></span></div>
+          <div class="nxf-tile on"><span class="nxf-tl">Last check-in</span><span class="nxf-on">${date('Last check-in')}</span></div></div></div>
+
+      <div class="nxf-sec"><div class="nxf-h">About them</div>
+        <div class="nxf-grid">
+          <div class="nxf-row"><label>How you know them</label><div class="nxf-chips" id="nxf-rel">${rels.map(x => `<button class="${x === v('Relation') ? 'on' : ''}" onclick="NX.fRel(this)">${esc(x)}</button>`).join('')}</div><input id="nf-Relation" type="hidden" value="${esc(v('Relation') ?? '')}"></div>
+          <div class="nxf-row"><label>Warmth</label><div class="nxf-warm" id="nxf-warm" data-v="${warm}">${[1, 2, 3, 4, 5].map(k => `<button onclick="NX.fWarm(${k})" title="${['', 'Barely know them', 'Polite', 'Friendly', 'Would vouch for you', 'Champion'][k]}">●</button>`).join('')}<small class="m" id="nxf-warml"></small></div><input id="nf-Warmth" type="hidden" value="${warm || ''}"></div>
+          <div class="nxf-row"><label>Location</label>${inp('Location', 'City, State', ' list="nxf-locs" autocomplete="off"')}</div>
+          <div class="nxf-row"><label>LinkedIn</label>${inp('LinkedIn URL', 'https://www.linkedin.com/in/…', ' oninput="NX.fLi()"')}</div>
+          <div class="nxf-row"><label>Intro via</label>${inp('Intro via', 'Who connected you, if anyone')}</div>
+          <div class="nxf-row"${N.lists.batch.length || v('Batch') ? '' : ' hidden'}><label>Batch</label><select id="nf-Batch"><option value=""></option>${uniqL([...N.lists.batch, v('Batch')]).map(o => `<option${o === v('Batch') ? ' selected' : ''}>${esc(o)}</option>`).join('')}</select></div>
+          <div class="nxf-row"${N.hasTiers ? '' : ' hidden'}><label>Company tier</label><select id="nf-tier"><option value="">Unrated</option>${['Tier 1', 'Tier 2', 'Tier 3'].map(t => `<option${t === tier ? ' selected' : ''}>${t}</option>`).join('')}</select></div>
+        </div>
+        <div class="nxf-notes"><div><label>Notes</label><textarea id="nf-Notes" placeholder="What you talked about, what they offered, what to ask next" oninput="NX.fGrow(this)">${esc(v('Notes') ?? '')}</textarea></div>
+          <div><label>Connection message</label><textarea id="nf-Connectionmessage" placeholder="The note you sent with the request" oninput="NX.fGrow(this)">${esc(v('Connection message') ?? '')}</textarea></div></div></div>
+
+      <div class="mf"><span class="m nxf-kb">⌘/Ctrl + Enter saves · Esc closes</span><button onclick="closeM()">Cancel</button><button class="p" onclick="NX.saveEdit(${isNew ? 0 : p.row})">${isNew ? 'Add to tracker' : 'Save'}</button></div></div></div>`;
+    fSync(); document.querySelectorAll('.nxf textarea').forEach(fGrow);
+    setTimeout(() => { const e = el('nf-Name'); if (e) { e.focus(); if (!isNew) e.setSelectionRange(e.value.length, e.value.length); } });
   }
+  // --- editor helpers ---
+  const accMark = p => !!p && p['Accepted?'] !== null && p['Accepted?'] !== undefined && String(p['Accepted?']).trim() !== '' && !/^(no|n|false|0|-|–)$/i.test(String(p['Accepted?']).trim());
+  const fbox = h => el(fid(h));
+  function fStage() { const a = el('nf-Accepted'), rf = +(el('nf-Referrals').value || 0); return rf > 0 ? 3 : fbox('Connected?').checked ? 2 : a && a.checked ? 1 : 0; }
+  function fSync() {
+    const st = fStage(), path = el('nxf-path'); if (!path) return;
+    for (const b of path.querySelectorAll('button')) { const k = +b.dataset.s; b.classList.toggle('done', k < st || k === 0 && !!fbox('Date sent').value); b.classList.toggle('cur', k === st); }
+    path.querySelector('[data-s="2"] span').hidden = st < 2; const rd = path.querySelector('[data-s="3"]'); rd.classList.toggle('has', st === 3);
+    el('nxf-refd').hidden = st < 3;
+    for (const t of document.querySelectorAll('.nxf-tile[data-f]')) t.classList.toggle('on', fbox(t.dataset.f).checked);
+    const w = +el('nf-Warmth').value || 0, wb = el('nxf-warm'); [...wb.querySelectorAll('button')].forEach((b, i) => b.classList.toggle('on', i < w));
+    el('nxf-warml').textContent = w ? wb.querySelectorAll('button')[w - 1].title : 'Not rated';
+  }
+  function fStep(k) {
+    const st = fStage(), a = el('nf-Accepted'), c = fbox('Connected?'), rf = el('nf-Referrals');
+    if (k === 0) { const d = fbox('Date sent'); if (!d.value) d.value = serToISO(tday()); else if (st === 0) d.showPicker && d.showPicker(); return fSync(); }
+    const to = k === st ? k - 1 : k; // clicking the current step steps back one
+    if (a) { if (to < 1) a.checked = false; else if (to === 1) a.checked = true; }
+    c.checked = to >= 2; if (to >= 2 && !fbox('Connected date').value) fbox('Connected date').value = serToISO(tday());
+    if (to < 2) fbox('Connected date').value = '';
+    if (to >= 3) { if (!(+rf.value > 0)) rf.value = 1; } else rf.value = '';
+    fSync();
+  }
+  function fRef(d) { const rf = el('nf-Referrals'); rf.value = Math.max(0, (+rf.value || 0) + d) || ''; if (+rf.value > 0 && !fbox('Connected?').checked) fbox('Connected?').checked = true; fSync(); }
+  function fFlag(h, on) { fbox(h).checked = !!on; const d = fbox(FLAGS[h]); if (on && d && !d.value) d.value = serToISO(tday()); if (!on && d) d.value = ''; fSync(); }
+  function fRel(b) { const on = !b.classList.contains('on'); b.parentNode.querySelectorAll('button').forEach(x => x.classList.remove('on')); if (on) b.classList.add('on'); el('nf-Relation').value = on ? b.textContent : ''; }
+  function fWarm(k) { const w = el('nf-Warmth'); w.value = +w.value === k ? '' : k; fSync(); }
+  function fGrow(t) { t.style.height = 'auto'; t.style.height = Math.min(260, Math.max(76, t.scrollHeight + 2)) + 'px'; }
+  function fLi() { const u = fbox('LinkedIn URL').value.trim(), a = el('nxf-li'); a.hidden = !/^https:\/\//.test(u); if (!a.hidden) a.href = u; }
+  // Paste a LinkedIn profile link into the name box: it becomes the LinkedIn field and the name is read from the link.
+  function fName(i) {
+    const m = i.value.trim().match(/linkedin\.com\/in\/([^/?#\s]+)/i);
+    if (m) { const u = /^https?:/i.test(i.value.trim()) ? i.value.trim().replace(/^http:/i, 'https:') : 'https://www.' + i.value.trim().replace(/^www\./i, ''); fbox('LinkedIn URL').value = u.split(/[?#]/)[0]; fLi();
+      i.value = decodeURIComponent(m[1]).replace(/-[0-9a-f]{5,}$/i, '').replace(/-\d+$/, '').split('-').filter(Boolean).map(w => w[0].toUpperCase() + w.slice(1)).join(' '); }
+    el('nxf-av').textContent = (i.value.trim()[0] || '+').toUpperCase();
+  }
+  function fKey(e) { if (e.key === 'Escape') { e.preventDefault(); closeM(); } else if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); const b = document.querySelector('.nxf .mf .p'); if (b) b.click(); } }
   function saveEdit(row) {
     const p = row ? byRow(row) : null, isNew = !p;
     const val = h => el(fid(h));
@@ -570,15 +639,17 @@
     try {
       for (const h of ['Name', 'Company', 'Role', 'Location', 'LinkedIn URL', 'Relation', 'Intro via', 'Batch', 'Notes', 'Connection message']) { const x = val(h).value.trim(); put(h, x === '' ? null : x); }
       for (const h of T_.DATES) put(h, isoToSer(val(h).value));
-      for (const [h, d] of Object.entries(FLAGS)) { const on = val(h).checked; if (on !== T_.yes(cur0(h))) put(h, on ? 'Y' : null); if (on && d && !val(d).value && !cur0(d)) put(d, tday()); }
+      for (const [h, d] of Object.entries(FLAGS)) { if (!val(h)) continue; const on = val(h).checked; if (on !== T_.yes(cur0(h))) put(h, on ? 'Y' : null); if (on && d && !val(d).value && !cur0(d)) put(d, tday()); }
+      const ac = el('nf-Accepted'); if (ac) { const was = accMark(p); if (ac.checked !== was) put('Accepted?', ac.checked ? 'Yes' : null); }
       const rv = val('Referrals').value, rn = rv === '' ? null : Math.max(0, Math.round(+rv)); if (rn !== (isNew ? null : p.refs || null)) put('Referrals', rn);
       const wv = val('Warmth').value, wn = wv === '' ? null : Math.max(0, Math.min(5, Math.round(+wv))); if (wn !== (isNew ? null : p.warmth || null)) put('Warmth', wn);
       if (rn > 0 && !val('First referral date').value && !cur0('First referral date')) put('First referral date', tday());
     } catch (e) { toast(e.message); return; }
     const co = val('Company').value.trim(), nt = el('nf-tier').value, oldTier = co ? N.T.map.get(co.toLowerCase()) || '' : '';
     if (N.hasTiers && co && nt !== oldTier) edits.push(...tierEdits(co, nt));
+    const who = { Name: name, Company: val('Company').value.trim(), 'LinkedIn URL': val('LinkedIn URL').value.trim() };
     closeM();
-    if (Object.keys(fuVals).length) { S.fu = S.fu || {}; const who = { Name: name, Company: val('Company').value.trim(), 'LinkedIn URL': val('LinkedIn URL').value.trim() }, k = pid(who); S.fu[k] = { ...(S.fu[k] || {}), ...fuVals, _n: nkey(name), _c: coKey(who.Company) }; save(); if (!edits.length) { N.undo.push({ job: 1, label: `Saved ${name.split(' ')[0]}.`, at: Date.now() }); N.redo = []; overlay(true); render(); toast(`Saved ${name.split(' ')[0]}.`, 1); } else overlay(true); }
+    if (Object.keys(fuVals).length) { S.fu = S.fu || {}; const k = pid(who); S.fu[k] = { ...(S.fu[k] || {}), ...fuVals, _n: nkey(name), _c: coKey(who.Company) }; save(); if (!edits.length) { N.undo.push({ job: 1, label: `Saved ${name.split(' ')[0]}.`, at: Date.now() }); N.redo = []; overlay(true); render(); toast(`Saved ${name.split(' ')[0]}.`, 1); } else overlay(true); }
     if (edits.length) commit(isNew ? `Added ${name}.` : `Saved ${name.split(' ')[0]}.`, uniq(edits));
   }
 
@@ -917,6 +988,7 @@
 
   window.rFollow = page;
   window.NX = {
+    fSync, fStep, fRef, fFlag, fRel, fWarm, fGrow, fLi, fName, fKey,
     show, act, edit, saveEdit, undo, redo, present, endPresent, restore, pq,
     wayEdit: v => { N.wayMsg = v; },
     wayCopy: async row => { const t = N.wayMsg || ''; try { await navigator.clipboard.writeText(t); } catch (e) { const a = el('nx-way-msg'); if (a) { a.select(); document.execCommand('copy'); } } toast('Message copied. Paste it into LinkedIn, then click Mark as sent.'); },

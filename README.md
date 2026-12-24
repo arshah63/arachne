@@ -80,6 +80,8 @@ the app restores the newest good backup by itself.
 - Scanning is offline and rule-based (no AI). It fills title, company, location, salary, work type, skills, experience,
   education/GPA, responsibilities, qualifications, benefits, bonus/equity, visa/clearance, dates and job ID.
   Fields it can't find are outlined in orange. Check everything before saving.
+- **Add job** → paste the posting's link and Arachne reads it. Some sites (Tesla, for example) may turn apps away: Arachne then keeps the link and
+  gives you a button to open the posting in your browser. Copy the page, paste it in the box, and the fields fill in.
 - Add a posting link to a job and open it from the 🔗 on the card or the **Open posting** button.
 - Dashboard → **Your web** shows how many jobs sit in each stage.
 - Jobs from earlier versions load automatically; new fields just start empty.

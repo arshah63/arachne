@@ -176,6 +176,7 @@ async function readUrl(url) {
   if (viaAts) return { ...viaAts, url: u.href, title: viaAts.job.title, text: '', ld: [] };
   const w = new BrowserWindow({ show: false, width: 1280, height: 900, webPreferences: readerPrefs });
   const ua = prepReader(w);
+  let status = 0; w.webContents.on('did-navigate', (e, to, code) => { status = code; });
   const grab = () => w.webContents.executeJavaScript(GRAB, true);
   try {
     await Promise.race([w.loadURL(t.href, { userAgent: ua }), sleep(30000).then(() => { throw new Error('The page took too long to load.'); })]);
@@ -185,6 +186,7 @@ async function readUrl(url) {
     const done = x => x.hint || x.ld.some(y => /JobPosting/.test(y));
     for (let i = 0, last = -1; i < 20 && !done(r); i++) {
       if (r.sig >= 2 && r.text.length === last) break;
+      if (i >= 8 && ATS.refused(status, r)) break; // turned away, and the page isn't moving on by itself
       last = r.text.length; await sleep(750); r = await grab();
     }
     // Postings inside a frame (iCIMS, embedded Greenhouse, some Workday and Taleo sites): read the frame too.
@@ -198,6 +200,7 @@ async function readUrl(url) {
       }
     }
     if (looksLikeLogin(r)) return { needsLogin: true, url: u.href, host: u.hostname };
+    if (ATS.refused(status, r)) return { blocked: true, url: u.href, host: u.hostname };
     // A company page that embeds a known job system (iframe, or Greenhouse's ?gh_jid=): ask that system for the data.
     for (const cand of [u.href, r.frameUrl, ...(r.frames || [])].filter(Boolean)) {
       const a = await ATS.read(cand, getJSON, r);
@@ -207,6 +210,7 @@ async function readUrl(url) {
     return r;
   } catch (e) {
     const m = String(e && e.message || '');
+    if (ATS.droppedBySite(m)) return { blocked: true, url: u.href, host: u.hostname };
     return { error: /ERR_|net::/.test(m) ? "Couldn't open that link. Check it, or your internet connection." : m || "Couldn't open the page." };
   } finally { if (!w.isDestroyed()) w.destroy(); }
 }

@@ -63,6 +63,11 @@ const section = s => console.log('• ' + s);
     ok('preferred list ' + w, o.prefs.split('\n').length === 13, o.prefs.split('\n').length);
   }
 
+  // Made-up posting in the layout Tesla uses, as it arrives when copied from the browser
+  const tp = ctx.scan("Process Engineer, Cell Manufacturing\nJob Category\nManufacturing\nLocation\nAustin, Texas\nReq. ID\n293692\nJob Type\nFull-time\nApply\nWhat to Expect\nTesla is looking for a Process Engineer to own coating processes and improve yield across our battery lines.\nWhat You’ll Do\nOwn process parameters for coating equipment\nWhat You’ll Bring\nBachelor's degree in Engineering\n2+ years of experience in manufacturing", '', 'https://www.tesla.com/careers/search/job/293692?source=LinkedIn');
+  eq('pasted Tesla-style posting', [tp.title, tp.company, tp.location, tp.type, tp.jobId, tp.exp], ['Process Engineer, Cell Manufacturing', 'Tesla', 'Austin, Texas', 'Full-time', '293692', '2+ yrs']);
+  eq('“What you’ll bring” is the requirements list', tp.reqs.split('\n').length, 2);
+
   section('job systems');
   const ats = require('../ats.js'), fx = JSON.parse(R('test/fixtures/ats.json'));
   const get = async u => { if (!fx[u]) throw new Error('404 ' + u); return fx[u]; };
@@ -77,6 +82,17 @@ const section = s => console.log('• ' + s);
   eq('company page with ?gh_jid', !!(await ats.read('https://careers.acme.com/jobs?gh_jid=123', get, { ghBoard: 'acme' })), true);
   eq('other sites fall through', await ats.read(url, get), null);
   eq('iCIMS opened without frame', ats.rewrite('https://careers-acme.icims.com/jobs/1234/eng/job'), 'https://careers-acme.icims.com/jobs/1234/eng/job?in_iframe=1');
+
+  section('sites that turn Arachne away');
+  const denied = { title: 'Access Denied', text: "Access Denied\nYou don't have permission to access this page on this server.\nReference #18.0", ld: [], hint: null };
+  eq('access denied, 403', ats.refused(403, denied), true);
+  eq('access denied, sent as 200', ats.refused(200, denied), true);
+  eq('real posting', ats.refused(200, { title: 'Quality Engineer', text: t, ld: [] }), false);
+  eq('real posting with an odd status', ats.refused(403, { title: 'Quality Engineer', text: t, ld: [] }), false);
+  eq('short page with job data', ats.refused(403, { title: '', text: '', ld: ['{"@type":"JobPosting"}'] }), false);
+  eq('short ordinary page', ats.refused(200, { title: 'Careers', text: 'Loading', ld: [] }), false);
+  eq('dropped connection', ats.droppedBySite("ERR_HTTP2_PROTOCOL_ERROR (-337) loading 'https://x'"), true);
+  eq('no internet is not a refusal', ats.droppedBySite("ERR_INTERNET_DISCONNECTED (-106) loading 'https://x'"), false);
 
   console.log(`\n${fail ? '✗' : '✓'} ${pass} passed${fail ? `, ${fail} failed` : ''}`);
   process.exit(fail ? 1 : 0);

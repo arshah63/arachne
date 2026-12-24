@@ -34,6 +34,28 @@ Your columns keep their names; the old default colors are refreshed to the new p
 - Old Google Drive links keep working. Use *Add a link instead*, or **Attach file…** on a link-only resume.
 - Files up to 25 MB; PDF, Word, RTF, TXT, ODT, Pages. Arachne never deletes resume files by itself.
 
+### How reading a posting from its link works
+1. **Job systems' own data first.** Links on Workday (`*.myworkdayjobs.com`), Greenhouse (including company pages with `?gh_jid=`), Lever, Ashby and SmartRecruiters are read from the public JSON those systems publish for each posting, so title, company, location, type, pay and description are exact. iCIMS links are opened in their frame-free form.
+2. **Otherwise the page itself,** opened in a hidden window so JavaScript-built pages render. Arachne waits until the posting has loaded, reads postings that sit inside a frame, and leaves out menus, footers and cookie banners.
+3. **Labelled facts win over guesses:** "Type: Full time", "Location / USA - Utah – Salt Lake City", "Posted 18 days ago", "Job reference", "Category". Prose is only used for fields with no label, and words like "internship" inside a requirement no longer set the job type.
+4. A sample posting used for testing is in `test/fixtures/`; `npm test` checks that every script parses, tracker reading, the sample posting and the job-system readers (a few seconds, no network).
+
+## Nudge (follow-ups and job nudges)
+The **Nudge** page is your daily to-do list for the whole search. The red badge in the sidebar counts what's late or due today.
+- **Today** mixes people and jobs in one list: people to nudge or check in with, and saved jobs you haven't applied to yet. Filter with *Everything / People / Jobs*.
+  - Saved jobs come up a few days after you save them (Settings → *Apply nudge*, default 3), sooner if the deadline is close. **Applied ✓** moves the job to Applied. **Later** snoozes it for 3 days.
+  - **🧹 Clean up old jobs** lists saved jobs you never applied to that are older than 30 days (change the number in the dialog), so you can delete them in one go. Ctrl/Cmd+Z brings them back.
+- **People**, **What's working** and **History** work on your Excel outreach tracker. What's working opens with the main finding and a Messaged → Replied → Referred funnel, then three sections (Who replies, Where referrals come from, Effort and timing), a leaderboard of your most valuable people, and an *Unlock more* list of data that would add charts. **▶ Present** shows one chart per slide; *Save as PDF* prints them.
+- **Your Excel file stays the master copy.** On first open Arachne looks for tracker workbooks (any `.xlsx` with "tracker" or "outreach" in its name) in OneDrive, Desktop, Documents and Downloads, or you pick one. It reads the people from a `Contacts` tab, else a tab named like `Outreach…`, else any tab with a `Name` column. Simple trackers work too: `Date Request Sent` (or `Date`) counts as date sent, `Response` or a `Date First Reply` as replied, `Reply Speed (days)` as days to reply, `Warmth Score` (1–5) as warmth, `Referral` (Yes or a number) as referrals, and text dates like "5th July 2026" are understood. It writes only the cells you log, keeps formulas everywhere else, and keeps **one** backup of the workbook in Arachne's data folder (not in OneDrive), refreshed before Arachne edits the file, at most every 10 minutes. History → *Restore* swaps the backup and the tracker, so restoring again puts it back. Edits you make in Excel show up within a few seconds.
+- **Only people you can message get reminders.** LinkedIn won't let you message someone who hasn't accepted, so people still waiting never show up in Today. An `Accepted Req Not Replied` (or any header with "accepted") column marks people who accepted but haven't replied: they get nudges on the follow-up schedule and show as *Accepted* everywhere.
+- **In touch:** mark people you talk to regularly with *✓ In touch* (or a Yes in an `In Touch` / `Active Contact` / `Long-term Contact` column). They show as In touch everywhere, count as replied in the charts, and are never nudged. *Not in touch* puts them back on the follow-up list.
+- **Network → Webs** draws each company as a web: people you reached and jobs you're tracking hang on it, coloured by stage, and bigger webs mean more people and jobs. Click one to see who's there.
+- **Use Excel and Nudge side by side.** Follow-up records (check-ins, nudges sent, *Leave alone*) are kept by Arachne, matched to people by name, so Excel saving its open copy can't wipe them. If your sheet also has dates for these, the later date wins.
+- **They replied** and **+1 referral** go into Excel. While Excel has the file open they're held (and already shown in Nudge) and written as soon as you close it. If you changed that cell in Excel in the meantime, your Excel value wins. Editing a person's other details from Arachne still needs the file closed in Excel.
+- **Ctrl/Cmd+Z** on the Nudge page undoes Nudge changes first, including changes to the Excel file. History → *Backup* rolls the whole file back.
+- Jobs and people are matched by company ("Apple" matches "Apple Inc."). A job's Overview shows who you've messaged there, and Nudge cards show how many jobs you're tracking at that company.
+- The outreach parts need the desktop app; in a browser the page shows job nudges only.
+
 ## Where your data lives
 Settings → **Open folder** takes you there. Default locations:
 - Windows: `%APPDATA%\Arachne\`
@@ -49,6 +71,10 @@ the app restores the newest good backup by itself.
 
 ## Using it
 - **Ctrl/Cmd+Z** undo, **Ctrl+Y** redo (also the ↶ ↷ buttons). **N** new job, **/** search.
+- **Add a job from its link:** ＋ Add job → paste the posting's link → **🌐 Read posting** (or just press Enter). Arachne opens the page in a hidden window, reads it, and fills in the fields, using the site's own job data (title, company, location, pay, type, date posted) when the page has it. Pasting a bare link into the description box does the same.
+  - LinkedIn job links are read from LinkedIn's public job page, so no sign-in is needed.
+  - Eightfold career sites (`…/careers?pid=…`) are read through the site's own job feed.
+  - Any other site that insists on sign-in opens in a window: sign in, close it, and Arachne reads the posting. You stay signed in for next time (Arachne keeps its own cookies, separate from your browser).
 - **Bookmarklet:** Settings → drag "Save to Arachne" to your browser's bookmarks bar. On a job page click it,
   then in Arachne click **＋ Add job** → *Paste from bookmarklet*. (A bookmarklet saved under the old name still works.)
 - Scanning is offline and rule-based (no AI). It fills title, company, location, salary, work type, skills, experience,
@@ -62,6 +88,7 @@ the app restores the newest good backup by itself.
 Replace `index.html` (or other files), run `npm run dist`, reinstall. Your data folder is untouched.
 
 ## Version notes
+- v2.2: Nudge page: daily list of people to follow up with and saved jobs to apply to, clean-up of old unapplied jobs, reading and writing your Excel outreach tracker; outreach shown on each job; charts and presenting.
 - v2.1: resume files stored inside the app (drag and drop), default resume, new versions, attach to many jobs, resume picker in Add job.
 - v2.0: renamed to Arachne; new red/blue/white web theme, sidebar icons, flatter cards, "Your web" chart,
   new default stages (Saved, Applied, Screening, Interviewing, Offer, Closed) for fresh installs, automatic move of

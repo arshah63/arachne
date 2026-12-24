@@ -22,8 +22,7 @@
   const store = { get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }, set(k, v) { try { localStorage.setItem(k, v); } catch (e) {} } };
 
   // ---------- company matching between jobs (arachne-data.json) and people (Excel) ----------
-  const coKey = s => String(s || '').toLowerCase().replace(/[.,'’]/g, '').replace(/&/g, ' and ')
-    .replace(/\b(inc|llc|ltd|limited|corp|corporation|co|company|plc|gmbh|group|holdings|technologies|technology)\b/g, '').replace(/\s+/g, ' ').trim();
+  const coKey = JobRefs.coKey;
   const jobsAt = co => { const k = coKey(co); return k ? S.jobs.filter(j => coKey(j.company) === k) : []; };
   const peopleAt = co => { const k = coKey(co); return k && N.data ? N.data.list.filter(p => coKey(p.Company) === k) : []; };
 
@@ -31,10 +30,10 @@
   function refresh() {
     if (typeof view === 'undefined') return;
     const a0 = document.activeElement, typing = a0 && a0.closest && a0.closest('#app') && /INPUT|TEXTAREA|SELECT/.test(a0.tagName);
-    if (view !== 'nudge' && view !== 'contacts') { if (!N.shown && N.mode === 'ready' && !typing) { N.shown = true; render(); if (cur) drawJob(); } else nav(); return; }
+    if (view !== 'nudge' && view !== 'contacts') { if (!N.shown && N.mode === 'ready' && !typing) { N.shown = true; render(); if (cur) drawJob(); } else { nav(); refsShown(); } return; }
     const a = document.activeElement;
     if (a && a.closest && a.closest('#app') && /INPUT|TEXTAREA|SELECT/.test(a.tagName)) { nav(); chips(); N.stale = true; return; }
-    render();
+    render(); refsShown();
   }
   async function boot() {
     const nx = api();
@@ -93,7 +92,7 @@
   // still count: the later of the two wins. Replies and referrals belong in Excel: they're written there,
   // or held here until Excel closes the file. A value you changed yourself in Excel is never written over.
   const FU_H = ['Nudge 1 sent?', 'Nudge 1 date', 'Nudge 2 sent?', 'Nudge 2 date', 'Nudge 3 sent?', 'Nudge 3 date', 'Last check-in', 'Pause follow-ups?'];
-  const PEND_H = ['Connected?', 'Connected date', 'Referrals', 'First referral date', 'Accepted?', 'In touch?'];
+  const PEND_H = ['Connected?', 'Connected date', 'Referrals', 'First referral date', 'Accepted?', 'In touch?', 'Referred for'];
   const nkey = n => String(n ?? '').trim().toLowerCase().replace(/\s+/g, ' ');
   const quietSave = () => { lastStr = JSON.stringify(S); sync(); }; // bookkeeping that shouldn't become an undo step
   // Who a follow-up record belongs to: their LinkedIn URL when the sheet has one, else name + company. Records also
@@ -323,6 +322,107 @@
   }
   function setTier(row, tier) { const p = byRow(row); if (p && p.Company) commit(`${p.Company} is now ${tier || 'unrated'}.`, tierEdits(String(p.Company), tier)); }
 
+  // ---------- who referred you for which job ----------
+  // Kept in the person's "Referred for" cell in Excel. S.refIds remembers which job each entry means, so renaming a job
+  // keeps its referrals. S.refUp notes where tagging a job raised someone's count, so removing the tag can lower it again.
+  let refC = null;
+  function refMap() {
+    if (refC && refC.data === N.data && refC.str === lastStr && refC.sig === ovSig) return refC;
+    const by = new Map(), of = new Map(), learn = {}, ids = S.refIds || {};
+    for (const p of N.data ? N.data.list : []) {
+      const list = JobRefs.split(p['Referred for']).map(text => {
+        const hit = JobRefs.find(text, p.Company, S.jobs, ids), j = hit ? hit.j : null;
+        if (hit && hit.exact && ids[JobRefs.flat(text)] !== j.id) learn[JobRefs.flat(text)] = j.id;
+        if (j) { if (!by.has(j.id)) by.set(j.id, []); if (!by.get(j.id).includes(p)) by.get(j.id).push(p); }
+        return { text, j };
+      });
+      if (list.length) of.set(p, list);
+    }
+    if (Object.keys(learn).length) { S.refIds = { ...ids, ...learn }; if (JSON.stringify({ ...S, refIds: 0 }) === JSON.stringify({ ...JSON.parse(lastStr || '{}'), refIds: 0 })) quietSave(); }
+    return (refC = { by, of, data: N.data, str: lastStr, sig: ovSig });
+  }
+  const refBy = j => (N.mode === 'ready' && N.data ? refMap().by.get(j.id) || [] : []);
+  const refOf = p => refMap().of.get(p) || [];
+  const jobNm = j => `${j.title || 'Untitled'}${j.company ? ' at ' + j.company : ''}`;
+  // The board and an open job only redraw when a referral changed, so reading the file never disturbs what you're doing.
+  let refSig = '';
+  function refsShown() {
+    const sig = N.data ? JSON.stringify([...refMap().by].map(([id, ps]) => [id, ps.map(p => p.Name)])) : '';
+    if (sig === refSig) return; refSig = sig;
+    const a = document.activeElement;
+    if (view === 'board' && !(a && a.closest && a.closest('#app') && /INPUT|TEXTAREA|SELECT/.test(a.tagName))) {
+      const b = document.querySelector('.board'), x = b ? b.scrollLeft : 0, y = scrollY; render();
+      const b2 = document.querySelector('.board'); if (b2) b2.scrollLeft = x; scrollTo(0, y);
+    }
+    drawBox();
+  }
+  function drawBox() { const b = el('nx-jobbox'), j = b && cur && S.jobs.find(x => x.id === cur); if (j) b.outerHTML = jobBox(j.company, j); }
+  function setRef(p, j, on) {
+    const list = refOf(p).filter(x => on || x.j !== j), had = refOf(p).some(x => x.j === j), f = first(p); if (on === had) return;
+    const text = on ? JobRefs.text(j, S.jobs, S.refIds) : '', pairs = [], up = { ...(S.refUp || {}) }, k = pid(p) + '|' + j.id;
+    if (on) { list.push({ text, j }); S.refIds = { ...(S.refIds || {}), [JobRefs.flat(text)]: j.id }; }
+    pairs.push(['Referred for', JobRefs.join(list.map(x => x.text))]);
+    let count = p.refsTyped; const u = up[k]; delete up[k];
+    if (on && list.length > count) {
+      const d = !p.refs && !p['First referral date'] ? tday() : null;
+      count = list.length; up[k] = { n: count, d }; pairs.push(['Referrals', count]); if (d) pairs.push(['First referral date', d]);
+    } else if (!on && u && u.n === count) { count--; pairs.push(['Referrals', count || null]); if (!count && u.d && u.d === p['First referral date']) pairs.push(['First referral date', null]); }
+    S.refUp = up; quietSave();
+    const total = Math.max(count, list.length);
+    dataAct(p, on ? `${f} referred you for ${jobNm(j)}. ${pairs.length > 1 ? `They're at ${total} referral${total === 1 ? '' : 's'}.` : `Their count stays at ${total}.`}` : `Removed ${f}'s referral for ${jobNm(j)}.`, pairs);
+    refsShown();
+  }
+
+  // Job panel: who referred you, and a search over everyone in the tracker.
+  function refBox(j) {
+    const by = refBy(j);
+    return `<div class="nxr"><div class="nxr-h"><b>${by.length ? 'Referred by' : 'Did someone refer you?'}</b>${by.map(p => `<span class="nxr-c"><a href="#" onclick="closeM();NX.edit(${p.row});return false" title="Open ${esc(p.Name)}">${esc(p.Name)}</a><button title="Remove this referral" onclick="NX.refSet(${p.row},'${j.id}',0)">✕</button></span>`).join('')}</div>
+      <input id="nxr-q" autocomplete="off" placeholder="${by.length ? 'Add someone else' : 'Type the name of who referred you'}" onfocus="NX.refQ('${j.id}',this.value)" oninput="NX.refQ('${j.id}',this.value)" onkeydown="NX.refKey(event)"><div id="nxr-l" class="nxr-l"></div></div>`;
+  }
+  function refQ(id, v) {
+    const j = S.jobs.find(x => x.id === id), box = el('nxr-l'); if (!j || !box) return;
+    const qq = v.trim().toLowerCase(), by = refBy(j), co = coKey(j.company), here = p => co && coKey(p.Company) === co;
+    const l = N.data.list.filter(p => !by.includes(p) && (qq ? [p.Name, p.Company].some(x => String(x ?? '').toLowerCase().includes(qq)) : here(p)))
+      .sort((a, b) => here(b) - here(a) || b.refs - a.refs || b.green - a.green || String(a.Name).localeCompare(String(b.Name))).slice(0, 7);
+    const known = new Set(N.data.list.map(p => nkey(p.Name))), cs = (j.contacts || []).map((c, i) => [c, i]).filter(([c]) => c.name && !known.has(nkey(c.name)) && (!qq || c.name.toLowerCase().includes(qq)));
+    box.innerHTML = l.map(p => `<button onclick="NX.refSet(${p.row},'${id}',1)"><b>${esc(p.Name)}</b> <span class="m">${esc([p.Role, p.Company].filter(Boolean).join(' at '))}</span></button>`).join('')
+      + cs.map(([c, i]) => `<button onclick="NX.refNew('${id}',${i})"><b>${esc(c.name)}</b> <span class="m">saved in this job, adds them to your tracker</span></button>`).join('')
+      + (qq ? `<button onclick="NX.refNew('${id}')">＋ Add "${esc(v.trim())}" to your tracker <span class="m">as someone new</span></button>` : '');
+  }
+  function refNew(id, i) {
+    const j = S.jobs.find(x => x.id === id); if (!j) return;
+    const c = i === undefined ? { name: el('nxr-q').value.trim() } : j.contacts[i];
+    closeM(); edit(0, { Name: c.name, Company: j.company, Role: c.role || null, 'LinkedIn URL': c.linkedin || null, 'Date sent': null, 'Referred for': JobRefs.text(j, S.jobs, S.refIds), Referrals: 1 });
+  }
+  // Person side: a short window listing your jobs, their company's first.
+  function refPick(row) {
+    const p = byRow(row); if (!p) return;
+    N.rpRow = p.row; N.rpWho = p.Name;
+    $('#modal').innerHTML = `<div class="ov" onclick="if(event.target==this)closeM()"><div class="md"><div class="mh"><h3 style="margin:0">Which job did ${esc(p.Name)} refer you for?</h3><button class="g" onclick="closeM()" title="Close">✕</button></div>
+      <input id="nxr-pq" autocomplete="off" placeholder="🔍 Search your jobs by title or company" oninput="NX.refPQ(this.value)" onkeydown="NX.refKey(event)" style="width:100%"><div id="nxr-l" class="nxr-l"></div></div></div>`;
+    refPQ(''); setTimeout(() => { const e = el('nxr-pq'); if (e) e.focus(); });
+  }
+  function jobHits(v, company, skip) {
+    const w = v.toLowerCase().split(/\s+/).filter(Boolean), co = coKey(company), here = j => co && coKey(j.company) === co;
+    return S.jobs.filter(j => !skip.includes(j) && w.every(x => `${j.title} ${j.company} ${j.jobId || ''} ${colName(j.col)}`.toLowerCase().includes(x)))
+      .sort((a, b) => here(b) - here(a) || String(b.added || '').localeCompare(String(a.added || '')));
+  }
+  const jobBtn = (j, on) => `<button onclick="${on}"><b>${esc(j.title || 'Untitled')}</b> <span class="m">${esc([j.company, colName(j.col), j.location].filter(Boolean).join(' · '))}</span></button>`;
+  function refPQ(v) {
+    const p = byRow(N.rpRow), box = el('nxr-l'); if (!p || !box) return;
+    const l = jobHits(v, p.Company, refOf(p).map(x => x.j)), more = l.length - 12;
+    box.innerHTML = l.slice(0, 12).map(j => jobBtn(j, `NX.refPicked('${j.id}')`)).join('') + (more > 0 ? `<p class="m">${more} more. Type to narrow it down.</p>` : '') || `<p class="m">${S.jobs.length ? 'No job matches.' : 'No jobs on your board yet. Add the job first, then come back.'}</p>`;
+  }
+  function refPicked(id) {
+    const p = byRow(N.rpRow), j = S.jobs.find(x => x.id === id); closeM();
+    if (!p || p.Name !== N.rpWho || !j) { toast('The tracker changed while you were choosing. Try again.'); return; }
+    setRef(p, j, true);
+  }
+  const refKey = e => { if (e.key === 'Enter') { e.preventDefault(); const b = document.querySelector('#nxr-l button'); if (b) b.click(); } };
+  const refLine = p => { const l = refOf(p); return l.length ? `<div class="nxr-t">🤝 Referred you for ${l.map(x => x.j ? `<a href="#" onclick="event.stopPropagation();openJob('${x.j.id}');return false">${esc(jobNm(x.j))}</a>` : esc(x.text)).join(', ')}</div>` : ''; };
+  // On a board card.
+  function jobBadge(j) { const by = refBy(j); return by.length ? `<div class="nxr-b" title="Referred by ${esc(by.map(p => p.Name).join(', '))}">🤝 Referred by ${esc(by[0].Name)}${by.length > 1 ? ` +${by.length - 1}` : ''}</div>` : ''; }
+
   // ---------- counts ----------
   function due() {
     overlay();
@@ -402,8 +502,8 @@
     return `<div class="nx-card nx-${esc(p.status.replace(' ', ''))}"><div style="flex:1;min-width:0">
       <div><b>${esc(p.Name)}</b> <span class="nx-chip nx-${esc((p.status || p.stage).replace(' ', ''))}">${esc(when)}</span></div>
       <div class="m">${esc([p.Role, p.Company].filter(Boolean).join(' at '))}${p.Relation ? ' · ' + esc(p.Relation) : ''}${li}</div>
-      <div style="margin-top:4px">${p.action ? `Send: <b>${esc(p.action)}</b>` : p.stage === 'Paused' ? 'Left alone' : 'Nothing due'} <span class="m">(${esc(last)})</span> ${jobsChip(p)}</div></div>
-      <div class="nx-acts">${main}${p.inTouch ? `<button class="g" onclick="NX.act(${p.row},'untouch')" title="Start suggesting follow-ups again">Not in touch</button>` : `<button class="g nx-touch" onclick="NX.act(${p.row},'touch')" title="You talk regularly: stop nudging">✓ In touch</button>`}<button class="g" onclick="NX.edit(${p.row})">Open</button><button class="g" onclick="NX.act(${p.row},'pause')" title="No more reminders for this person">Leave alone</button></div></div>`;
+      <div style="margin-top:4px">${p.action ? `Send: <b>${esc(p.action)}</b>` : p.stage === 'Paused' ? 'Left alone' : 'Nothing due'} <span class="m">(${esc(last)})</span> ${jobsChip(p)}</div>${refLine(p)}</div>
+      <div class="nx-acts">${main}<button onclick="NX.refPick(${p.row})" title="Record which job they referred you for">Referred me for…</button>${p.inTouch ? `<button class="g" onclick="NX.act(${p.row},'untouch')" title="Start suggesting follow-ups again">Not in touch</button>` : `<button class="g nx-touch" onclick="NX.act(${p.row},'touch')" title="You talk regularly: stop nudging">✓ In touch</button>`}<button class="g" onclick="NX.edit(${p.row})">Open</button><button class="g" onclick="NX.act(${p.row},'pause')" title="No more reminders for this person">Leave alone</button></div></div>`;
   }
   // ---------- Job nudges (from Arachne's own jobs, saved in arachne-data.json) ----------
   const isoSer = v => { const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(v || ''); return m ? Math.round((Date.UTC(+m[1], m[2] - 1, +m[3]) - Date.UTC(1899, 11, 30)) / 864e5) : null; };
@@ -566,6 +666,8 @@
         </div>
         ${hasAcc ? `<input id="nf-Accepted" type="checkbox" hidden${accMark(p) ? ' checked' : ''}>` : ''}${box('Connected?', T_.yes(v('Connected?')))}
         <div class="nxf-refd" id="nxf-refd"><span class="m">First referral</span> ${date('First referral date')}</div>
+        <div class="nxr nxf-jobs"><div class="nxr-h"><b>Jobs they referred you for</b><span id="nxf-jc"></span></div><input id="nf-Referredfor" type="hidden">
+          <input id="nxf-jq" autocomplete="off" placeholder="Add a job from your board" onfocus="NX.fJobs(this.value)" oninput="NX.fJobs(this.value)" onkeydown="NX.refKey(event)"><div id="nxr-l" class="nxr-l"></div></div>
         <div class="nxf-sw"><label class="nxf-tg">${box('In touch?', T_.yes(v('In touch?'))).replace(' hidden', '')}<span></span>In touch <small class="m">you talk regularly, so no nudges</small></label>
           <label class="nxf-tg">${box('Pause follow-ups?', T_.yes(v('Pause follow-ups?'))).replace(' hidden', '')}<span></span>Leave alone <small class="m">no reminders at all</small></label></div></div>
 
@@ -588,10 +690,31 @@
           <div><label>Connection message</label><textarea id="nf-Connectionmessage" placeholder="The note you sent with the request" oninput="NX.fGrow(this)">${esc(v('Connection message') ?? '')}</textarea></div></div></div>
 
       <div class="mf"><span class="m nxf-kb">⌘/Ctrl + Enter saves · Esc closes</span><button onclick="closeM()">Cancel</button><button class="p" onclick="NX.saveEdit(${isNew ? 0 : p.row})">${isNew ? 'Add to tracker' : 'Save'}</button></div></div></div>`;
+    N.fj = { p, list: isNew ? JobRefs.split(v('Referred for')).map(text => ({ text, j: (JobRefs.find(text, v('Company'), S.jobs, S.refIds) || {}).j || null })) : refOf(p).slice(), up: {} };
+    N.fj.was = JobRefs.join(isNew ? [] : N.fj.list.map(x => x.text)); fJobsDraw();
     fSync(); document.querySelectorAll('.nxf textarea').forEach(fGrow);
     setTimeout(() => { const e = el('nf-Name'); if (e) { e.focus(); if (!isNew) e.setSelectionRange(e.value.length, e.value.length); } });
   }
   // --- editor helpers ---
+  function fJobsDraw() {
+    el('nf-Referredfor').value = JobRefs.join(N.fj.list.map(x => x.text)) || '';
+    el('nxf-jc').innerHTML = N.fj.list.map((x, i) => `<span class="nxr-c${x.j ? '' : ' off'}"${x.j ? '' : ' title="Typed in Excel. No single job on your board matches it."'}>${esc(x.j ? jobNm(x.j) : x.text)}<button title="Remove" onclick="NX.fJobDel(${i})">✕</button></span>`).join('');
+  }
+  function fJobs(v) {
+    const l = jobHits(v, fbox('Company').value, N.fj.list.map(x => x.j)).filter(j => v.trim() || coKey(j.company) === coKey(fbox('Company').value));
+    el('nxr-l').innerHTML = l.slice(0, 7).map(j => jobBtn(j, `NX.fJobAdd('${j.id}')`)).join('') || (v.trim() ? '<p class="m">No job matches.</p>' : '');
+  }
+  function fJobAdd(id) {
+    const j = S.jobs.find(x => x.id === id), rf = el('nf-Referrals'); if (!j) return;
+    N.fj.list.push({ text: JobRefs.text(j, S.jobs, S.refIds), j });
+    if (N.fj.list.length > (+rf.value || 0)) { rf.value = N.fj.list.length; N.fj.up[id] = +rf.value; }
+    el('nxf-jq').value = ''; el('nxr-l').innerHTML = ''; fJobsDraw(); fSync();
+  }
+  function fJobDel(i) {
+    const [x] = N.fj.list.splice(i, 1), rf = el('nf-Referrals'), old = x.j && N.fj.p && (S.refUp || {})[pid(N.fj.p) + '|' + x.j.id], n = x.j && (N.fj.up[x.j.id] || old && old.n);
+    if (n && n === +rf.value) { rf.value = n - 1 || ''; const d = fbox('First referral date'); if (n === 1 && old && old.d && d.value === serToISO(old.d)) d.value = ''; }
+    fJobsDraw(); fSync();
+  }
   const accMark = p => !!p && p['Accepted?'] !== null && p['Accepted?'] !== undefined && String(p['Accepted?']).trim() !== '' && !/^(no|n|false|0|-|–)$/i.test(String(p['Accepted?']).trim());
   const fbox = h => el(fid(h));
   function fStage() { const a = el('nf-Accepted'), rf = +(el('nf-Referrals').value || 0); return rf > 0 ? 3 : fbox('Connected?').checked ? 2 : a && a.checked ? 1 : 0; }
@@ -611,10 +734,10 @@
     if (a) { if (to < 1) a.checked = false; else if (to === 1) a.checked = true; }
     c.checked = to >= 2; if (to >= 2 && !fbox('Connected date').value) fbox('Connected date').value = serToISO(tday());
     if (to < 2) fbox('Connected date').value = '';
-    if (to >= 3) { if (!(+rf.value > 0)) rf.value = 1; } else rf.value = '';
+    if (to >= 3) { if (!(+rf.value > 0)) rf.value = 1; } else { rf.value = ''; N.fj.list = []; fJobsDraw(); }
     fSync();
   }
-  function fRef(d) { const rf = el('nf-Referrals'); rf.value = Math.max(0, (+rf.value || 0) + d) || ''; if (+rf.value > 0 && !fbox('Connected?').checked) fbox('Connected?').checked = true; fSync(); }
+  function fRef(d) { const rf = el('nf-Referrals'); rf.value = Math.max(N.fj.list.length, (+rf.value || 0) + d) || ''; if (+rf.value > 0 && !fbox('Connected?').checked) fbox('Connected?').checked = true; fSync(); }
   function fFlag(h, on) { fbox(h).checked = !!on; const d = fbox(FLAGS[h]); if (on && d && !d.value) d.value = serToISO(tday()); if (!on && d) d.value = ''; fSync(); }
   function fRel(b) { const on = !b.classList.contains('on'); b.parentNode.querySelectorAll('button').forEach(x => x.classList.remove('on')); if (on) b.classList.add('on'); el('nf-Relation').value = on ? b.textContent : ''; }
   function fWarm(k) { const w = el('nf-Warmth'); w.value = +w.value === k ? '' : k; fSync(); }
@@ -630,7 +753,7 @@
   function fKey(e) { if (e.key === 'Escape') { e.preventDefault(); closeM(); } else if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); const b = document.querySelector('.nxf .mf .p'); if (b) b.click(); } }
   function saveEdit(row) {
     const p = row ? byRow(row) : null, isNew = !p;
-    const val = h => el(fid(h));
+    const val = h => el(fid(h)); let jobsNew = false, autoD = null;
     const name = val('Name').value.trim(); if (!name) { toast('A name, at least.'); return; }
     const edits = [], tgt = isNew ? { row: N.data.firstEmpty, isNew: true } : p;
     const cur0 = h => (isNew ? null : p[h]);
@@ -641,13 +764,22 @@
       for (const h of T_.DATES) put(h, isoToSer(val(h).value));
       for (const [h, d] of Object.entries(FLAGS)) { if (!val(h)) continue; const on = val(h).checked; if (on !== T_.yes(cur0(h))) put(h, on ? 'Y' : null); if (on && d && !val(d).value && !cur0(d)) put(d, tday()); }
       const ac = el('nf-Accepted'); if (ac) { const was = accMark(p); if (ac.checked !== was) put('Accepted?', ac.checked ? 'Yes' : null); }
-      const rv = val('Referrals').value, rn = rv === '' ? null : Math.max(0, Math.round(+rv)); if (rn !== (isNew ? null : p.refs || null)) put('Referrals', rn);
+      const jobsFor = JobRefs.join(N.fj.list.map(x => x.text)); jobsNew = jobsFor !== N.fj.was;
+      if (jobsNew) put('Referred for', jobsFor);
+      const old = isNew ? 0 : p.refs, rn = Math.max(N.fj.list.length, Math.round(+val('Referrals').value || 0)) || null;
+      if (rn !== (old || null) || (jobsNew && rn !== (isNew ? null : p.refsTyped || null))) put('Referrals', rn);
       const wv = val('Warmth').value, wn = wv === '' ? null : Math.max(0, Math.min(5, Math.round(+wv))); if (wn !== (isNew ? null : p.warmth || null)) put('Warmth', wn);
-      if (rn > 0 && !val('First referral date').value && !cur0('First referral date')) put('First referral date', tday());
+      if (rn > 0 && !old && !val('First referral date').value && !cur0('First referral date')) { put('First referral date', tday()); autoD = tday(); }
     } catch (e) { toast(e.message); return; }
     const co = val('Company').value.trim(), nt = el('nf-tier').value, oldTier = co ? N.T.map.get(co.toLowerCase()) || '' : '';
     if (N.hasTiers && co && nt !== oldTier) edits.push(...tierEdits(co, nt));
     const who = { Name: name, Company: val('Company').value.trim(), 'LinkedIn URL': val('LinkedIn URL').value.trim() };
+    if (jobsNew) {
+      const up = { ...(S.refUp || {}) }, k = j => pid(who) + '|' + j.id, on = N.fj.list.filter(x => x.j); S.refIds = { ...(S.refIds || {}) };
+      if (p) for (const x of refOf(p)) if (x.j && !on.some(y => y.j === x.j)) delete up[pid(p) + '|' + x.j.id];
+      for (const x of on) { if (JobRefs.flat(x.text) === JobRefs.flat(JobRefs.text(x.j, S.jobs, S.refIds))) S.refIds[JobRefs.flat(x.text)] = x.j.id; if (N.fj.up[x.j.id]) up[k(x.j)] = { n: N.fj.up[x.j.id], d: autoD }; }
+      S.refUp = up; quietSave();
+    }
     closeM();
     if (Object.keys(fuVals).length) { S.fu = S.fu || {}; const k = pid(who); S.fu[k] = { ...(S.fu[k] || {}), ...fuVals, _n: nkey(name), _c: coKey(who.Company) }; save(); if (!edits.length) { N.undo.push({ job: 1, label: `Saved ${name.split(' ')[0]}.`, at: Date.now() }); N.redo = []; overlay(true); render(); toast(`Saved ${name.split(' ')[0]}.`, 1); } else overlay(true); }
     if (edits.length) commit(isNew ? `Added ${name}.` : `Saved ${name.split(' ')[0]}.`, uniq(edits));
@@ -801,7 +933,12 @@
   // One clear recommendation for this job (who to ask, why, and a message ready to send), then everyone else there.
   const relRate = () => { const m = {}; for (const p of N.data.list) { const k = relG(p.Relation); if (!k) continue; m[k] = m[k] || [0, 0]; m[k][1]++; if (p.green || p.refs) m[k][0]++; } return m; };
   function wayIn(l, job) {
-    const applied = job && (!savedCol(colOf(job)) || job.applied);
+    const applied = job && (!savedCol(colOf(job)) || job.applied), by = job ? refBy(job) : [];
+    if (by.length) {
+      const p = by[0], f = String(p.Name).trim().split(/\s+/)[0], role = `${job.title || 'open'} role at ${job.company || p.Company}`;
+      return { p, why: 'They referred you for this job.', tip: '', ask: applied ? 'Thank them and tell them you applied' : 'Thank them, then apply while it\'s fresh',
+        msg: `Hi ${f}, thank you again for referring me for the ${role}. ${applied ? "I've applied and I'll let you know how it goes!" : "I'm applying now and I'll let you know how it goes!"}` };
+    }
     const pick = (f, sort) => l.filter(f).sort(sort)[0];
     const byWarm = (a, b) => b.refs - a.refs || b.warmth - a.warmth || (b.last || 0) - (a.last || 0);
     let p, why, kind;
@@ -820,10 +957,13 @@
     return { p, why, ask, msg, tip: !applied && kind === 'ref' ? 'Referrals help most before you apply.' : '' };
   }
   function jobBox(company, job) {
-    if (!api() || N.mode !== 'ready' || !company) return '';
+    if (!api() || N.mode !== 'ready') return '';
+    return `<div id="nx-jobbox">${job ? refBox(job) : ''}${company ? wayBox(company, job) : ''}</div>`;
+  }
+  function wayBox(company, job) {
     const l = peopleAt(company), co = esc(JSON.stringify(String(company)));
     const addLink = `<a href="#" onclick="closeM();NX.edit(0,{Company:${co}});return false">add someone there</a>`;
-    if (!l.length) return `<div class="nx-way empty"><b>No one at ${esc(company)} yet.</b> <span class="m">A referral is the strongest way in, so find an alumnus or 2nd-degree connection there and ${addLink}.</span></div>`;
+    if (!l.length && !(job && refBy(job).length)) return `<div class="nx-way empty"><b>No one at ${esc(company)} yet.</b> <span class="m">A referral is the strongest way in, so find an alumnus or 2nd-degree connection there and ${addLink}.</span></div>`;
     const g = l.filter(p => p.green || p.refs > 0).length, r = l.reduce((s, p) => s + p.refs, 0), w = wayIn(l, job);
     N.wayMsg = w ? w.msg : '';
     let top;
@@ -874,8 +1014,8 @@
     return `<div class="nxc-card${c.refs ? ' ref' : c.stage === 'Replied' ? ' rep' : ''}" onclick="${open}" title="Open ${esc(c.name)}">
       <span class="nxc-src">${c.kind === 'person' ? 'Tracker' : 'Job contact'}</span>
       <div class="nxc-h">${av(c.company || c.name)}<div class="t"><b>${esc(c.name)}</b><span class="m">${esc(c.role || '—')}</span><span class="m">${esc(c.company)}</span></div></div>
-      <div class="nxc-chips">${c.kind === 'person' ? `<span class="nx-chip nx-${esc(c.stage.replace(' ', ''))}">${esc(c.stage)}</span>` : ''}${due}${c.relation ? `<span class="tag">${esc(c.relation)}</span>` : ''}${c.refs ? `<span class="nx-chip nx-Referrer">${c.refs} referral${c.refs > 1 ? 's' : ''}</span>` : ''}${c.warmth ? `<i class="nx-heat" style="display:inline" title="Warmth ${c.warmth} of 5">${'●'.repeat(c.warmth)}<span>${'●'.repeat(5 - c.warmth)}</span></i>` : ''}</div>
-      <div class="nxc-f"><span>${c.last ? 'Last touch ' + esc(fmt(c.last)) : c.kind === 'job' ? 'Saved in a job' : 'No dates yet'}</span><span class="nxc-links">${jobs}${li}${em}</span></div></div>`;
+      <div class="nxc-chips">${c.kind === 'person' ? `<span class="nx-chip nx-${esc(c.stage.replace(' ', ''))}">${esc(c.stage)}</span>` : ''}${due}${c.relation ? `<span class="tag">${esc(c.relation)}</span>` : ''}${c.refs ? `<span class="nx-chip nx-Referrer">${c.refs} referral${c.refs > 1 ? 's' : ''}</span>` : ''}${c.warmth ? `<i class="nx-heat" style="display:inline" title="Warmth ${c.warmth} of 5">${'●'.repeat(c.warmth)}<span>${'●'.repeat(5 - c.warmth)}</span></i>` : ''}</div>${c.p ? refLine(c.p) : ''}
+      <div class="nxc-f"><span>${c.last ? 'Last touch ' + esc(fmt(c.last)) : c.kind === 'job' ? 'Saved in a job' : 'No dates yet'}</span><span class="nxc-links">${c.p ? `<a href="#" onclick="event.stopPropagation();NX.refPick(${c.p.row});return false" title="Record which job they referred you for">＋ Referral</a>` : ''}${jobs}${li}${em}</span></div></div>`;
   }
   function cBody() {
     const l = cFiltered();
@@ -957,7 +1097,7 @@
         const hit = `<circle class="nxw-dh" cx="${f(x)}" cy="${f(y)}" r="9"/>`;
         if (it.c) return `<g class="nxw-d" onclick="event.stopPropagation();${it.c.kind === 'person' ? `NX.edit(${it.c.p.row})` : `openJob('${it.c.j.id}')`}">${hit}<circle class="nxw-p" cx="${f(x)}" cy="${f(y)}" r="${it.c.refs ? 6 : g.small ? 3.5 : 4.5}" fill="${STAGE_COL[it.c.stage] || '#A3AEC2'}"/>${tag}<title>${esc(it.c.name)} · ${esc(it.c.stage)}${it.c.refs ? ` · ${it.c.refs} referral${it.c.refs > 1 ? 's' : ''}` : ''}. Click to open.</title></g>`;
         const ap = !savedCol(colOf(it.j)) || it.j.applied, s2 = g.small ? 4 : 5;
-        return `<g class="nxw-d" onclick="event.stopPropagation();openJob('${it.j.id}')">${hit}<rect class="nxw-j${ap ? '' : ' saved'}" x="${f(x - s2)}" y="${f(y - s2)}" width="${s2 * 2}" height="${s2 * 2}" rx="1.5" transform="rotate(45 ${f(x)} ${f(y)})"/>${tag}<title>${esc(it.j.title || 'Job')} · ${esc(colName(it.j.col))}. Click to open.</title></g>`;
+        return `<g class="nxw-d" onclick="event.stopPropagation();openJob('${it.j.id}')">${hit}<rect class="nxw-j${ap ? '' : ' saved'}" x="${f(x - s2)}" y="${f(y - s2)}" width="${s2 * 2}" height="${s2 * 2}" rx="1.5" transform="rotate(45 ${f(x)} ${f(y)})"/>${tag}<title>${esc(it.j.title || 'Job')} · ${esc(colName(it.j.col))}${refBy(it.j).length ? ` · referred by ${esc(refBy(it.j).map(p => p.Name).join(', '))}` : ''}. Click to open.</title></g>`;
       }).join('');
       const label = g.name.length > (g.small ? 16 : 22) ? g.name.slice(0, g.small ? 15 : 21) + '…' : g.name;
       const sub = [g.people.length ? `${g.people.length} ${g.people.length === 1 ? 'person' : 'people'}` : '', g.jobs.length ? `${g.jobs.length} job${g.jobs.length > 1 ? 's' : ''}` : '', g.refs ? `${g.refs} referral${g.refs > 1 ? 's' : ''}` : ''].filter(Boolean).join(' · ');
@@ -1001,7 +1141,9 @@
     peopleCount: () => (N.data ? N.data.list.length : 0),
     canUndo: () => N.undo.length > 0, canRedo: () => N.redo.length > 0,
     due: () => { const d = due(); return d.late + d.today; },
-    jobBox,
+    jobBox, jobBadge, refQ, refNew, refPick, refPQ, refPicked, refKey, fJobs, fJobAdd, fJobDel,
+    refSet: (row, id, on) => { const p = byRow(row), j = S.jobs.find(x => x.id === id); if (p && j) setRef(p, j, !!on); },
+    lastUndo: () => (N.undo.length ? N.undo[N.undo.length - 1].at : 0),
     tier: (row, t) => setTier(row, t),
     pf: (k, v) => { N[k] = v; render(); },
     more: s => { N.more[s] = true; render(); },

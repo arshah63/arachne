@@ -44,6 +44,27 @@ const section = s => console.log('• ' + s);
   eq('in touch: never nudged', by('Close Friend').next, null);
   eq('first empty row', d.firstEmpty, 7);
 
+  section('referrals per job');
+  const { JobRefs: JR } = require('../nudge/core.js');
+  const jobs = [
+    { id: 'a', title: 'Process Engineer', company: 'Intel Corporation', jobId: 'JR-100', location: 'Hillsboro, OR' },
+    { id: 'b', title: 'Yield Engineer', company: 'Intel', location: 'Phoenix, AZ' },
+    { id: 'c', title: 'Test Engineer', company: 'Apple', location: 'Austin, TX', added: '2026-12-01T00:00:00Z' },
+    { id: 'd', title: 'Test Engineer', company: 'Apple', location: 'Cupertino, CA', added: '2026-12-01T00:00:00Z' },
+    { id: 'e', title: 'Etch; Senior', company: 'TSMC' }];
+  const hit = (e, co, ids) => { const r = JR.find(e, co, jobs, ids); return r && r.j.id; };
+  eq('every job reads back as itself', jobs.map(j => hit(JR.text(j, jobs), '')), ['a', 'b', 'c', 'd', 'e']);
+  eq('several jobs in one cell', JR.split('A @ X; B @ Y\nA @ X;'), ['A @ X', 'B @ Y']);
+  eq('a bare Yes is not a job', JR.split('Yes'), []);
+  eq('typed by hand', [hit('process engineer', 'Intel'), hit('Yield', 'Intel'), hit('Yield Engineer at Intel', 'TSMC'), hit('JR-100', ''), hit('TSMC', '')], ['a', 'b', 'b', 'a', 'e']);
+  eq('unclear entries are not guessed', [hit('Engineer', 'Intel'), hit('Test Engineer', 'Apple'), hit('Yield Engineer @ Nvidia', 'Intel'), hit('Yield Engineer', '')], [null, null, null, null]);
+  eq('a renamed job keeps its referral', hit('Old title @ Intel', '', { 'old title @ intel': 'b' }), 'b');
+  ok('a new job never takes over a renamed one', JR.text(jobs[4], jobs, { 'etch, senior @ tsmc': 'b' }) !== 'Etch, Senior @ TSMC');
+  const refd = v => T.derive({ row: 2, Name: 'X', ...v }, S, TT, today);
+  eq('naming a job counts as a referral', [refd({ 'Referred for': 'A @ X' }).refs, refd({ 'Referred for': 'A @ X', Referrals: 20 }).refs, refd({ 'Referred for': 'A @ X' }).stage], [1, 20, 'Referrer']);
+  const g2 = h => T.people(new Map([[1, row({ A: 'Name', B: 'Referral', C: h })], [2, row({ A: 'X', B: 3, C: 'A @ X' })]]), S, TT, today).col;
+  eq('column names', ['Referred for', 'Referral For', 'Jobs Referred', 'Referred for (job)'].map(h => [g2(h)['Referred for'], g2(h).Referrals].join('')), ['CB', 'CB', 'CB', 'CB']);
+
   section('reading a posting');
   const start = html.indexOf('/* ===== job description parser (offline) ===== */'), end = html.indexOf('async function scanAI');
   const ctx = vm.createContext({ console, URL, Date, Math, JSON, RegExp, String, Number, Array, Object, Set, Map, isNaN, parseFloat, parseInt });

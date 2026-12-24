@@ -28,7 +28,7 @@ Your columns keep their names; the old default colors are refreshed to the new p
 
 ## Resumes
 - **Resumes** page → drop a PDF or Word file (or click to browse). Arachne keeps its own copy, so nothing depends on a Google Drive link.
-- **Default resume:** new jobs start with it. Change it per job in **Add job** (the Resume picker also has "+ Add a resume file…") or in a job's Overview tab.
+- **Default resume:** new jobs start with it. Change it per job in **Add job** or in a job's Overview tab: click the Resume box and type part of the resume's name, file name or notes to find it. The same box has "+ Add a resume file…".
 - **Attach to jobs…** ticks many jobs at once. **New version…** swaps in an updated file; every job using that resume opens the new one, and older files stay under *Previous versions*.
 - **Open** (on the Resumes page, the job's panel, or the 📄 on a card) opens the file in your normal app. **Show in folder** reveals it.
 - Old Google Drive links keep working. Use *Add a link instead*, or **Attach file…** on a link-only resume.

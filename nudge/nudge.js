@@ -56,6 +56,7 @@
       if (sg) for (const [row, m] of sg) if (row >= 4) { if (typeof m.get('D') === 'string') lists.rel.push(m.get('D')); if (typeof m.get('E') === 'string') lists.batch.push(m.get('E')); }
       Object.assign(N, { mode: 'ready', sheet, hasTiers, newCols: {}, path: r.path, mtime: r.mtime, locked: r.locked, S: S2, T, data, lists, lastSync: Date.now(), err: '' });
       if (!N.locked) N.ignoreLock = false;
+      N.fix = await findProblems(book).catch(() => []);
       overlay(true);
       refresh();
       flushPend();
@@ -171,7 +172,7 @@
         if (same(cur, want)) eds.push({ sheet: N.sheet, ref: c + r, value: e.before, date: T_.DATES.has(e.h) });
       }
       if (!eds.length) return;
-      await snapshot(false); for (const d of eds) await X.setValue(book, d.sheet, d.ref, d.value, { date: d.date }); await writeOut(book);
+      await snapshot(false); for (const d of eds) await X.apply(book, d); await writeOut(book);
       await load();
     });
   }
@@ -206,7 +207,7 @@
           eds.push(...E({ row: r }, e.h, e.value)); keep.push({ ...e, state: 'written' });
           if (e.state === 'todo') wrote++; else back++;
         }
-        if (eds.length) { await snapshot(false); for (const d of uniq(eds)) await X.setValue(book, d.sheet, d.ref, d.value, { date: !!d.date }); await writeOut(book); }
+        if (eds.length) { await snapshot(false); for (const d of uniq(eds)) await X.apply(book, d); for (const d of await speedFills(book, eds)) await X.apply(book, d); await writeOut(book); }
         S.pend = keep; quietSave();
         if (wrote) toast(`Excel closed, so ${wrote === 1 ? 'the held change is' : wrote + ' held changes are'} in the file now.`);
         else if (back) toast('Excel saved over a reply or referral from Arachne, so it was put back.');
@@ -238,14 +239,23 @@
     }
     return map.size ? edits.map(e => { const m = /^([A-Z]+)(\d+)$/.exec(e.ref), r = m && map.get(+m[2]); return r && e.sheet === N.sheet ? { ...e, ref: m[1] + r } : e; }) : edits;
   }
+  // The people sheet's columns as problems() needs them.
+  const sheetCols = rows => ({ dateCols: [...T_.DATES].map(h => N.data.col[h]).filter(Boolean), speed: N.data.col['Reply speed'], sent: N.data.col['Date sent'], reply: N.data.col['Connected date'], rows });
+  // Rows Arachne just wrote that now have both dates but no reply speed: copy the formula down from the row above.
+  const speedFills = async (book, edits) => (await X.problems(book, N.sheet, sheetCols(edits.filter(e => e.sheet === N.sheet).map(e => +String(e.ref).replace(/^[A-Z]+/, ''))))).filter(e => e.kind === 'fill');
+  const findProblems = book => X.problems(book, N.sheet, sheetCols(N.data.list.map(p => p.row)));
+  const repair = () => commit('Repaired the tracker. No dates were changed.', findProblems);
+  // `edits` can also be a function that works them out from the newest copy of the file.
   function commit(label, edits, fromRedo, pend) {
     return queue(async () => {
       const book = await fresh(); if (!writable()) return;
-      edits = await placeRows(book, edits); if (!edits) return;
-      const before = [];
-      for (const e of edits) before.push({ sheet: e.sheet, ref: e.ref, raw: await X.rawCell(book, e.sheet, e.ref) });
+      edits = typeof edits === 'function' ? await edits(book) : await placeRows(book, edits); if (!edits || !edits.length) return;
+      const before = [], put = async e => { before.push({ sheet: e.sheet, ref: e.ref, raw: await X.rawCell(book, e.sheet, e.ref) }); await X.apply(book, e); };
       await snapshot(false);
-      for (const e of edits) await X.setValue(book, e.sheet, e.ref, e.value, { date: !!e.date });
+      for (const e of edits) await put(e);
+      const fills = (await speedFills(book, edits)).filter(e => !edits.some(x => x.sheet === e.sheet && x.ref === e.ref));
+      for (const e of fills) await put(e);
+      edits = [...edits, ...fills];
       await writeOut(book);
       N.undo.push({ label, before, after: edits, at: Date.now() }); if (N.undo.length > 300) N.undo.shift();
       if (!fromRedo) N.redo = [];
@@ -268,9 +278,9 @@
       const op = N.undo[N.undo.length - 1];
       if (!op) { toast('Nothing to undo'); return; }
       const book = await fresh(); if (!writable()) return;
-      for (const e of op.after) if (!same(await X.getValue(book, e.sheet, e.ref), e.value)) { N.undo.pop(); toast(`Can't undo "${op.label}". That cell changed in Excel since.`); refresh(); return; }
+      for (const e of op.after) if (!e.kind && !same(await X.getValue(book, e.sheet, e.ref), e.value)) { N.undo.pop(); toast(`Can't undo "${op.label}". That cell changed in Excel since.`); refresh(); return; }
       await snapshot(false);
-      for (const b of op.before) await X.setRaw(book, b.sheet, b.ref, b.raw);
+      for (const b of op.before.slice().reverse()) await X.setRaw(book, b.sheet, b.ref, b.raw);
       await writeOut(book);
       if (op.pend && pendDrop(op.pend.key, op.pend.pairs.map(a => a.h))) quietSave();
       N.undo.pop(); N.redo.push(op);
@@ -467,7 +477,12 @@
     if (ready && held && N.locked && !N.ignoreLock) chip = `<span class="nx-st" title="Replies and referrals you logged while Excel had the file open. They go in when you close it there.">● ${held} change${held > 1 ? 's' : ''} waiting for Excel to close</span>` + chip;
     const body = { today: today, people: people, insights: insights, history: history }[N.sub]();
     return `<div class="bar"><div class="tabs nx-tabs">${tabs.map(([k, l]) => `<button class="${k === N.sub ? 'on' : ''}" onclick="NX.show('${k}')">${l}</button>`).join('')}</div>
-      <span style="flex:1"></span>${chip}${ready ? `<button onclick="NX.excel()" title="Open the tracker in Excel">Open in Excel</button><button class="p" onclick="NX.edit()">＋ Add someone</button>` : ''}</div>${body}`;
+      <span style="flex:1"></span>${chip}${ready ? `<button onclick="NX.excel()" title="Open the tracker in Excel">Open in Excel</button><button class="p" onclick="NX.edit()">＋ Add someone</button>` : ''}</div>${ready ? fixBox() : ''}${body}`;
+  }
+  function fixBox() {
+    const n = k => (N.fix || []).filter(e => e.kind === k).length, d = n('format'), f = n('fill');
+    const l = [d && `${d} date${d > 1 ? 's' : ''} show${d > 1 ? '' : 's'} as a plain number`, f && `${f} repl${f > 1 ? 'ies have' : 'y has'} no reply speed`, n('view') && 'the sheet is showing formulas in place of their results'].filter(Boolean);
+    return l.length ? `<div class="box"><b>Your tracker needs a small repair</b><p class="m">In Excel, ${esc(l.length > 1 ? l.slice(0, -1).join(', ') + ' and ' + l[l.length - 1] : l[0])}. The repair doesn't change any dates, and you can undo it.</p><button class="p" onclick="NX.repair()">Fix it</button></div>` : '';
   }
   function trackerBox() { // shown under Today when the outreach tracker isn't connected
     const nx = api();
@@ -761,7 +776,7 @@
     const put = (h, nv) => { if (same(cur0(h), nv)) return; if (FU_H.includes(h)) fuVals[h] = nv; else edits.push(...E(tgt, h, nv)); };
     try {
       for (const h of ['Name', 'Company', 'Role', 'Location', 'LinkedIn URL', 'Relation', 'Intro via', 'Batch', 'Notes', 'Connection message']) { const x = val(h).value.trim(); put(h, x === '' ? null : x); }
-      for (const h of T_.DATES) put(h, isoToSer(val(h).value));
+      for (const h of T_.DATES) { const d = isoToSer(val(h).value), was = cur0(h); if (!(typeof was === 'number' && Math.floor(was) === d)) put(h, d); } // the form shows no time of day, so don't drop one
       for (const [h, d] of Object.entries(FLAGS)) { if (!val(h)) continue; const on = val(h).checked; if (on !== T_.yes(cur0(h))) put(h, on ? 'Y' : null); if (on && d && !val(d).value && !cur0(d)) put(d, tday()); }
       const ac = el('nf-Accepted'); if (ac) { const was = accMark(p); if (ac.checked !== was) put('Accepted?', ac.checked ? 'Yes' : null); }
       const jobsFor = JobRefs.join(N.fj.list.map(x => x.text)); jobsNew = jobsFor !== N.fj.was;
@@ -1129,7 +1144,7 @@
   window.rFollow = page;
   window.NX = {
     fSync, fStep, fRef, fFlag, fRel, fWarm, fGrow, fLi, fName, fKey,
-    show, act, edit, saveEdit, undo, redo, present, endPresent, restore, pq,
+    show, act, edit, saveEdit, repair, undo, redo, present, endPresent, restore, pq,
     wayEdit: v => { N.wayMsg = v; },
     wayCopy: async row => { const t = N.wayMsg || ''; try { await navigator.clipboard.writeText(t); } catch (e) { const a = el('nx-way-msg'); if (a) { a.select(); document.execCommand('copy'); } } toast('Message copied. Paste it into LinkedIn, then click Mark as sent.'); },
     wayDone: row => { const p = byRow(row); if (p) fuSet(p, `Reached out to ${first(p)} about this job.`, { 'Last check-in': tday() }); if (typeof drawJob === 'function' && cur) drawJob(); },

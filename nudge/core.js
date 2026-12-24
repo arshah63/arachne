@@ -124,28 +124,127 @@ const NudgeCore = (env) => {
     return c ? cellValue(c, book.sst) : null;
   }
 
-  // Index of a cell style showing a date (built-in format 15, d-mmm-yy), added to styles.xml once.
-  async function dateStyle(book) {
-    if (book.dateXf !== undefined) return book.dateXf;
-    const f = book.zip.file('xl/styles.xml'); if (!f) return (book.dateXf = null);
-    const st = parse(await f.async('string'));
-    const xfs = st.getElementsByTagName('cellXfs')[0]; if (!xfs) return (book.dateXf = null);
-    const list = kids(xfs, 'xf');
-    let i = list.findIndex((x) => ['14', '15', '16', '22'].includes(x.getAttribute('numFmtId')));
-    if (i < 0) {
-      const x = st.createElementNS(NS, 'xf');
-      for (const [k, v] of [['numFmtId', '15'], ['fontId', '0'], ['fillId', '0'], ['borderId', '0'], ['xfId', '0'], ['applyNumberFormat', '1']]) x.setAttribute(k, v);
-      xfs.appendChild(x); i = list.length; xfs.setAttribute('count', String(i + 1));
-      book.zip.file('xl/styles.xml', ser(st));
+  // ---- cell styles ----
+  async function styles(book) {
+    if (book.st !== undefined) return book.st;
+    const f = book.zip.file('xl/styles.xml'), d = f && parse(await f.async('string')), xfs = d && d.getElementsByTagName('cellXfs')[0];
+    if (!xfs) return (book.st = null);
+    const codes = {}; for (const n of Array.from(d.getElementsByTagName('numFmt'))) if (n.parentNode.localName === 'numFmts') codes[n.getAttribute('numFmtId')] = n.getAttribute('formatCode');
+    return (book.st = { d, xfs, codes, list: kids(xfs, 'xf'), made: {} });
+  }
+  // Does this style show a number as a calendar date? (Built-in formats, or a custom one with a day, month or year in it.)
+  function showsDate(st, s) {
+    const x = st.list[+(s || 0)]; if (!x) return false;
+    const id = +(x.getAttribute('numFmtId') || 0);
+    if (st.codes[id] !== undefined) { const c = st.codes[id].split(';')[0].replace(/"[^"]*"|\\.|_.|\*.|\[[^\]]*\]/g, ''); return /[dy]|m{3}/i.test(c) && !/General/i.test(c); }
+    return (id >= 14 && id <= 17) || id === 22 || (id >= 27 && id <= 31) || id === 36 || (id >= 50 && id <= 54) || id === 57 || id === 58;
+  }
+  // The cell's own style with a date format added, so its alignment, fill and borders stay.
+  function dated(book, st, s, fmt) {
+    const from = +(s || 0), key = from + ':' + fmt; if (st.made[key] !== undefined) return st.made[key];
+    const x = (st.list[from] || st.list[0]).cloneNode(true);
+    x.setAttribute('numFmtId', String(fmt)); x.setAttribute('applyNumberFormat', '1');
+    const look = (y) => new XMLSerializer().serializeToString(y).replace(/ (applyNumberFormat|xmlns)="[^"]*"/g, '');
+    const have = st.list.findIndex((y) => look(y) === look(x)); if (have >= 0) return (st.made[key] = have);
+    st.xfs.appendChild(x); st.list.push(x); st.xfs.setAttribute('count', String(st.list.length));
+    book.zip.file('xl/styles.xml', ser(st.d));
+    return (st.made[key] = st.list.length - 1);
+  }
+  // The date format the column already uses (the nearest dated cell above, else below), else built-in 15 (d-mmm-yy).
+  function columnFormat(st, sd, col, rn) {
+    let up = null, down = null;
+    for (const row of kids(sd, 'row')) {
+      const r = +row.getAttribute('r'); if (r === rn || r < 2) continue;
+      const c = findCell(row, col + r, false);
+      if (!c || !kids(c, 'v')[0] || c.getAttribute('t') === 's' || !showsDate(st, c.getAttribute('s'))) continue;
+      const id = st.list[+c.getAttribute('s')].getAttribute('numFmtId');
+      if (r < rn) up = id; else { down = id; break; }
     }
-    return (book.dateXf = i);
+    return up ?? down ?? '15';
+  }
+  async function dateCell(book, sd, c) {
+    const st = await styles(book); if (!st || showsDate(st, c.getAttribute('s'))) return false;
+    const [col, rn] = splitRef(c.getAttribute('r'));
+    c.setAttribute('s', String(dated(book, st, c.getAttribute('s'), columnFormat(st, sd, col, rn))));
+    return true;
+  }
+
+  // ---- formulas ----
+  // Move a formula by some rows and columns, the way Excel does when you fill it ($ parts stay put).
+  function shift(f, dr, dc) {
+    const cell = /(^|[^A-Za-z0-9_.$])(\$?)([A-Z]{1,3})(\$?)(\d{1,7})(?![A-Za-z0-9_.(])/g;
+    return f.split(/("(?:[^"]|"")*"|'(?:[^']|'')*'!|\[[^\]]*\])/).map((part, i) => i % 2 ? part : part.replace(cell, (m, pre, ca, c, ra, r) => {
+      const n = ca ? colIdx(c) : colIdx(c) + dc, k = ra ? +r : +r + dr;
+      return n < 1 || k < 1 ? pre + '#REF!' : pre + ca + colName(n) + ra + k;
+    })).join('');
+  }
+  // Excel can store a filled-down formula once and have the other cells point at it. Before that one cell is
+  // overwritten, give the others their own copy, or they would lose their formula.
+  function unshare(sd, c) {
+    const f = kids(c, 'f')[0]; if (!f || f.getAttribute('t') !== 'shared' || !f.textContent) return;
+    for (const row of kids(sd, 'row')) for (const o of kids(row, 'c')) {
+      const g = o !== c && kids(o, 'f')[0];
+      if (!g || g.getAttribute('t') !== 'shared' || g.getAttribute('si') !== f.getAttribute('si') || g.textContent) continue;
+      g.textContent = moved(f.textContent, c, o); g.removeAttribute('t'); g.removeAttribute('si');
+    }
+  }
+  const moved = (f, from, to) => { const [a, r] = splitRef(from.getAttribute('r')), [b, q] = splitRef(to.getAttribute('r')); return shift(f, q - r, colIdx(b) - colIdx(a)); };
+  // A cell's formula as text, also when it points at a shared one. Null for no formula, or one that can't be copied.
+  function formulaOf(sd, c) {
+    const f = kids(c, 'f')[0]; if (!f || (f.getAttribute('t') || 'normal') !== 'normal' && f.getAttribute('t') !== 'shared') return null;
+    if (f.textContent) return f.textContent;
+    for (const row of kids(sd, 'row')) for (const o of kids(row, 'c')) {
+      const g = kids(o, 'f')[0];
+      if (g && g.getAttribute('t') === 'shared' && g.getAttribute('si') === f.getAttribute('si') && g.textContent) return moved(g.textContent, o, c);
+    }
+    return null;
+  }
+  // Which cell in the column a row should copy its formula from: the nearest one above that has a formula, else null.
+  function formulaAbove(sd, col, rn) {
+    let hit = null;
+    for (const row of kids(sd, 'row')) { const r = +row.getAttribute('r'); if (r >= rn) break; const c = r > 1 && findCell(row, col + r, false); if (c && kids(c, 'f')[0]) hit = c; }
+    return hit;
+  }
+  // Fill a column's formula into an empty cell, with the look of the cell it came from.
+  async function fillFormula(book, sheet, ref) {
+    const d = await doc(book, sheet), sd = d.getElementsByTagName('sheetData')[0], [col, rn] = splitRef(ref);
+    const from = formulaAbove(sd, col, rn), text = from && formulaOf(sd, from); if (!text) return false;
+    const c = findCell(findRow(sd, rn, true), ref, true); if (c.firstChild) return false;
+    const f = d.createElementNS(NS, 'f'); f.textContent = moved(text, from, c); c.appendChild(f); c.removeAttribute('t');
+    if (from.getAttribute('s')) c.setAttribute('s', from.getAttribute('s'));
+    book.dirty.add(sheet); return true;
+  }
+
+  // What needs putting right in the people sheet, as edits for apply(): dates shown as plain numbers, replies with
+  // both dates but no reply speed formula, and Excel's "Show Formulas" view left on. None of them changes a value.
+  async function problems(book, sheet, { dateCols, speed, sent, reply, rows }) {
+    const out = [], st = await styles(book), d = await doc(book, sheet), sd = d.getElementsByTagName('sheetData')[0], want = new Set(rows);
+    for (const row of kids(sd, 'row')) {
+      const rn = +row.getAttribute('r'); if (!want.has(rn)) continue;
+      const at = (col) => (col ? findCell(row, col + rn, false) : null), num = (col) => { const c = at(col), v = c && cellValue(c, book.sst); return typeof v === 'number' ? v : null; };
+      if (st) for (const col of dateCols) { const v = num(col); if (v >= 36526 && v < 73051 && !showsDate(st, at(col).getAttribute('s'))) out.push({ sheet, ref: col + rn, kind: 'format' }); } // 2000 to 2099
+      const c = at(speed), from = speed && num(sent) && num(reply) && !(c && c.firstChild) && formulaAbove(sd, speed, rn);
+      if (from && formulaOf(sd, from)) out.push({ sheet, ref: speed + rn, kind: 'fill' });
+    }
+    if (Array.from(d.getElementsByTagName('sheetView')).some((v) => /^(1|true)$/.test(v.getAttribute('showFormulas') || ''))) out.push({ sheet, ref: 'A1', kind: 'view' });
+    return out;
+  }
+  async function apply(book, e) {
+    if (e.kind === 'fill') return fillFormula(book, e.sheet, e.ref);
+    if (!e.kind) return setValue(book, e.sheet, e.ref, e.value, { date: !!e.date });
+    const d = await doc(book, e.sheet);
+    if (e.kind === 'view') for (const v of Array.from(d.getElementsByTagName('sheetView'))) v.removeAttribute('showFormulas');
+    else { const sd = d.getElementsByTagName('sheetData')[0], row = findRow(sd, splitRef(e.ref)[1], false), c = row && findCell(row, e.ref, false); if (c) await dateCell(book, sd, c); }
+    book.dirty.add(e.sheet);
   }
 
   async function setValue(book, sheet, ref, value, opts) {
     const d = await doc(book, sheet);
     const row = findRow(d.getElementsByTagName('sheetData')[0], splitRef(ref)[1], true);
     const c = findCell(row, ref, true);
-    if (opts && opts.date && typeof value === 'number') { const s0 = c.getAttribute('s'); const xf = await dateStyle(book); if (xf !== null && (!s0 || s0 === '0')) c.setAttribute('s', String(xf)); }
+    const sd = d.getElementsByTagName('sheetData')[0];
+    if (opts && opts.date && typeof value === 'number') await dateCell(book, sd, c);
+    unshare(sd, c);
     while (c.firstChild) c.removeChild(c.firstChild);
     c.removeAttribute('t');
     if (value !== null && value !== undefined && value !== '') {
@@ -166,6 +265,7 @@ const NudgeCore = (env) => {
     const d = await doc(book, sheet);
     const row = findRow(d.getElementsByTagName('sheetData')[0], splitRef(ref)[1], true);
     const c = findCell(row, ref, true);
+    unshare(d.getElementsByTagName('sheetData')[0], c);
     if (xml === null) { row.removeChild(c); book.dirty.add(sheet); return; }
     const frag = parse(xml.replace(/^<c\b(?![^>]*xmlns=)/, `<c xmlns="${NS}"`)).documentElement;
     row.replaceChild(d.importNode(frag, true), c);
@@ -187,7 +287,10 @@ const NudgeCore = (env) => {
     }
     const wbx = parse(await z.file('xl/workbook.xml').async('string'));
     let cp = wbx.getElementsByTagName('calcPr')[0];
-    if (!cp) { cp = wbx.createElementNS(NS, 'calcPr'); wbx.documentElement.appendChild(cp); }
+    if (!cp) { // Excel only accepts it in its place in the list, so it goes before whatever must follow it
+      cp = wbx.createElementNS(NS, 'calcPr');
+      const after = ['oleSize', 'customWorkbookViews', 'pivotCaches', 'smartTagPr', 'smartTagTypes', 'webPublishing', 'fileRecoveryPr', 'webPublishObjects', 'extLst'];
+      wbx.documentElement.insertBefore(cp, kids(wbx.documentElement).find((n) => after.includes(n.localName)) || null); }
     cp.setAttribute('fullCalcOnLoad', '1');
     if (!cp.getAttribute('iterate')) cp.setAttribute('iterate', '1');
     z.file('xl/workbook.xml', ser(wbx));
@@ -195,7 +298,7 @@ const NudgeCore = (env) => {
     return z.generateAsync({ type: 'uint8array', compression: 'DEFLATE' });
   }
 
-  return { open, grid, getValue, rawCell, setValue, setRaw, save, colName, colIdx, splitRef };
+  return { open, grid, getValue, rawCell, setValue, setRaw, apply, problems, shift, save, colName, colIdx, splitRef };
 };
 
 // ---- Referrals per job: the tracker's "Referred for" cell, e.g. "Process Engineer @ Intel; Yield Engineer @ TSMC" ----
@@ -358,6 +461,9 @@ const Tracker = (() => {
     else if (replied) stage = 'Replied';
     else if (accepted && fs < 3) stage = 'Accepted';
     else if (fs >= 3) stage = 'Gone quiet';
+    // How a person is shown. Whoever referred you is gold everywhere, even when they're also In touch or Paused;
+    // `stage` alone still decides who gets nudged.
+    const tone = refs > 0 ? 'Referrer' : stage, label = tone === stage ? stage : `Referrer · ${stage.toLowerCase()}`;
     let next = null, action = '';
     // No reminders for people who haven't replied: LinkedIn won't let you message someone who hasn't accepted.
     if (stage === 'Waiting') {
@@ -370,6 +476,8 @@ const Tracker = (() => {
       next = last ? last + (stage === 'Referrer' ? S.kwr : S.kwc) : today;
       action = stage === 'Referrer' ? 'Say thanks, share news' : "Check in, ask what's next";
     }
+    // A nudge you scheduled yourself (plan: { d: day, why, msg }) replaces the usual rhythm until it's done, whatever the stage.
+    if (p.plan && p.plan.d) { next = p.plan.d; action = p.plan.why || 'Your scheduled nudge'; }
     let status = '';
     if (next !== null) status = next < today ? 'Late' : next === today ? 'Today' : next - today <= S.win ? 'This week' : 'Later';
     const co = String(p.Company ?? '').trim();
@@ -380,7 +488,7 @@ const Tracker = (() => {
       + (Y('Call / chat held?') ? S.wcall : 0)
       + (['Alumni', 'Warm intro', 'Met in person', 'Inbound'].includes(rel) ? S.wwarm : 0)
       + (tier === 'Tier 1' ? S.wt1 : tier === 'Tier 2' ? S.wt2 : tier === 'Tier 3' ? S.wt3 : 0);
-    return Object.assign(p, { green: replied || inTouch, inTouch, accepted: accepted || inTouch, warmth, refs, refsTyped, fs, dtc, nbg, last, stage, next, action, status, tier, score, overdue: next !== null && next < today ? today - next : 0 });
+    return Object.assign(p, { green: replied || inTouch, inTouch, accepted: accepted || inTouch, warmth, refs, refsTyped, fs, dtc, nbg, last, stage, tone, label, next, action, status, tier, score, overdue: next !== null && next < today ? today - next : 0 });
   }
 
   return { todaySerial, toDate, settings, tiers, people, derive, INPUTS, DATES, yes, parseDate, colName: (n) => { let s = ''; while (n > 0) { const m = (n - 1) % 26; s = String.fromCharCode(65 + m) + s; n = Math.floor((n - 1) / 26); } return s; } };

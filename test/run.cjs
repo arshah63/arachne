@@ -1,6 +1,7 @@
 // npm test: quick checks that need no network, no Excel and no Electron window.
 //  1. every script parses (a typo in index.html or main.js would otherwise only show when the app opens)
 //  2. reading the tracker: header aliases, dates, referrals, Accepted, In touch, stages and reminders
+//  2b. writing the tracker: dates keep a date format, formulas survive, the repair changes no values
 //  3. reading a posting's text (the Edwards page that used to come out wrong)
 //  4. reading job systems' data (Greenhouse, Lever, Workday, Ashby, SmartRecruiters) from saved samples
 const fs = require('fs'), path = require('path'), vm = require('vm');
@@ -44,6 +45,50 @@ const section = s => console.log('• ' + s);
   eq('in touch: never nudged', by('Close Friend').next, null);
   eq('first empty row', d.firstEmpty, 7);
 
+  section('tracker writing');
+  const { DOMParser, XMLSerializer } = require('@xmldom/xmldom'), JSZip = require('../nudge/jszip.min.js');
+  const X = require('../nudge/core.js').NudgeCore({ JSZip, DOMParser, XMLSerializer });
+  const ns = 'xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"';
+  // Styles: 0 General, 1 General left-aligned, 2 custom date, 3 a number format whose text contains a quoted "d"
+  const workbook = async (rows, view = '') => {
+    const z = new JSZip();
+    z.file('xl/workbook.xml', `<workbook ${ns}><sheets><sheet name="People" sheetId="1" r:id="r1"/></sheets><pivotCaches/><extLst/></workbook>`);
+    z.file('xl/_rels/workbook.xml.rels', '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="r1" Type="x/worksheet" Target="worksheets/sheet1.xml"/></Relationships>');
+    z.file('xl/styles.xml', `<styleSheet ${ns}><numFmts count="2"><numFmt numFmtId="170" formatCode="d\\-mmm\\-yyyy"/><numFmt numFmtId="171" formatCode="0&quot; d&quot;"/></numFmts><cellXfs count="4"><xf numFmtId="0"/><xf numFmtId="0"><alignment horizontal="left"/></xf><xf numFmtId="170"/><xf numFmtId="171"/></cellXfs></styleSheet>`);
+    z.file('xl/worksheets/sheet1.xml', `<worksheet ${ns}><sheetViews><sheetView ${view} workbookViewId="0"/></sheetViews><sheetData>${rows}</sheetData></worksheet>`);
+    return X.open(await z.generateAsync({ type: 'uint8array' }));
+  };
+  const xml = async b => { const o = await X.open(await X.save(b)); return { sheet: await o.zip.file('xl/worksheets/sheet1.xml').async('string'), styles: await o.zip.file('xl/styles.xml').async('string'), wb: await o.zip.file('xl/workbook.xml').async('string') }; };
+  const cellOf = (s, ref) => (new RegExp(`<c r="${ref}"[^>]*?(?:/>|>.*?</c>)`).exec(s) || [''])[0];
+  const rowsXml = '<row r="1"/><row r="2"><c r="A2" s="2"><v>46200</v></c><c r="B2" s="2"><v>46204.5</v></c><c r="C2"><f t="shared" ref="C2:C4" si="0">IF(B2="A2","",B2-$A2)</f><v>4.5</v></c></row>'
+    + '<row r="3"><c r="A3" s="2"><v>46201</v></c><c r="B3" s="1"/><c r="C3"><f t="shared" si="0"/></c></row><row r="4"><c r="A4" s="3"><v>46202</v></c><c r="B4"><v>46210</v></c></row>';
+  const fmtOf = (o, ref) => { const xf = [...o.styles.split('<cellXfs')[1].matchAll(/<xf [^>]*?(?:\/>|>.*?<\/xf>)/g)][+/ s="(\d+)"/.exec(cellOf(o.sheet, ref))[1]][0]; return /numFmtId="(\d+)"/.exec(xf)[1] + (/left/.test(xf) ? ' left' : ''); };
+  let b = await workbook(rowsXml); await X.setValue(b, 'People', 'B3', 46380, { date: true }); await X.setValue(b, 'People', 'B9', 46381, { date: true });
+  let o = await xml(b);
+  eq('a date takes the column format and keeps the cell look', [fmtOf(o, 'B3'), fmtOf(o, 'B9')], ['170 left', '170']);
+  ok('calcPr goes where Excel accepts it', /<calcPr[^>]*><pivotCaches/.test(o.wb), o.wb);
+  b = await workbook(rowsXml); await X.setValue(b, 'People', 'C2', 7); o = await xml(b);
+  eq('overwriting a shared formula leaves the others theirs', cellOf(o.sheet, 'C3').replace(/&quot;/g, '"').replace(/ xmlns="[^"]*"/g, ''), '<c r="C3"><f>IF(B3="A2","",B3-$A3)</f></c>');
+  const cols2 = { dateCols: ['A', 'B'], speed: 'C', sent: 'A', reply: 'B', rows: [2, 3, 4] };
+  b = await workbook(rowsXml, 'showFormulas="1"'); const found = await X.problems(b, 'People', cols2), was = await X.grid(b, 'People');
+  eq('problems found', found.map(e => e.kind + ' ' + e.ref), ['format A4', 'format B4', 'fill C4', 'view A1']);
+  const undoRaw = await X.rawCell(b, 'People', 'B4');
+  for (const e of found) await X.apply(b, e);
+  o = await xml(b); const now = await X.grid(b, 'People');
+  eq('repair changes no values', [...now].map(([r, m]) => [r, ...m]), [...was].map(([r, m]) => [r, ...m]));
+  eq('repair leaves nothing to repair', (await X.problems(b, 'People', cols2)).length, 0);
+  ok('formula filled for its own row', /B4-\$A4/.test(cellOf(o.sheet, 'C4')), cellOf(o.sheet, 'C4'));
+  await X.setRaw(b, 'People', 'B4', undoRaw); ok('repair can be undone', !/ s=/.test(cellOf((await xml(b)).sheet, 'B4')));
+  eq('formulas move like Excel moves them', X.shift(`SUM(A1,$B$2,C$3,'My A1 tab'!D4,"E5",LOG10(F6))`, 1, 1), `SUM(B2,$B$2,D$3,'My A1 tab'!E5,"E5",LOG10(G7))`);
+
+  section('scheduled nudges');
+  const plan = (v, d) => { const p = T.derive({ row: 2, Name: 'X', ...v, plan: d === null ? null : { d: today + d, why: 'Ask about Monday', msg: '' } }, S, TT, today); return [p.status, p.next === null ? null : p.next - today, p.action]; };
+  const late = { 'Connected?': 'Y', 'Connected date': today - 90 };
+  eq('replaces the usual rhythm', [plan(late, null)[0], plan(late, 4)], ['Late', ['This week', 4, 'Ask about Monday']]);
+  eq('due on the day, late after it', [plan(late, 0)[0], plan(late, -1)[0], plan(late, 30)[0]], ['Today', 'Late', 'Later']);
+  eq('works for people who are never nudged', [plan({}, 0)[0], plan({ 'In touch?': 'Yes' }, 0)[0]], ['Today', 'Today']);
+  eq('without one, they stay quiet', [plan({}, null)[1], plan({ 'In touch?': 'Yes' }, null)[1]], [null, null]);
+
   section('referrals per job');
   const { JobRefs: JR } = require('../nudge/core.js');
   const jobs = [
@@ -62,6 +107,14 @@ const section = s => console.log('• ' + s);
   ok('a new job never takes over a renamed one', JR.text(jobs[4], jobs, { 'etch, senior @ tsmc': 'b' }) !== 'Etch, Senior @ TSMC');
   const refd = v => T.derive({ row: 2, Name: 'X', ...v }, S, TT, today);
   eq('naming a job counts as a referral', [refd({ 'Referred for': 'A @ X' }).refs, refd({ 'Referred for': 'A @ X', Referrals: 20 }).refs, refd({ 'Referred for': 'A @ X' }).stage], [1, 20, 'Referrer']);
+  // Every mix of statuses: a referral always shows gold; without one the stage shows as itself. Reminders follow the stage.
+  const mixes = [{}]; for (const [h, vals] of Object.entries({ Referrals: [null, 0, 1, 'Yes', 'Yes (2)'], 'Referred for': [null, 'A @ X'], 'Connected?': [null, 'Yes'], 'Accepted?': [null, 'Yes'], 'In touch?': [null, 'Yes'], 'Pause follow-ups?': [null, 'Y'], 'Nudge 3 sent?': [null, 'Y'] }))
+    mixes.push(...mixes.splice(0).flatMap(m => vals.map(v => ({ ...m, [h]: v, ...(h === 'Nudge 3 sent?' ? { 'Nudge 1 sent?': v, 'Nudge 2 sent?': v } : {}) }))));
+  const wrong = mixes.filter(m => { const p = refd(m), gold = !!m.Referrals || !!m['Referred for'];
+    return p.tone !== (gold ? 'Referrer' : p.stage) || !p.label.startsWith(p.tone) || ((m['In touch?'] || m['Pause follow-ups?']) && p.next !== null); });
+  eq(`gold for a referral in all ${mixes.length} status mixes`, [mixes.length, wrong], [320, []]);
+  eq('the other status still shows', [refd({ Referrals: 1, 'In touch?': 'Yes' }), refd({ Referrals: 1, 'Pause follow-ups?': 'Y' }), refd({ Referrals: 1 }), refd({ 'In touch?': 'Yes' })].map(p => p.label), ['Referrer · in touch', 'Referrer · paused', 'Referrer', 'In touch']);
+  ok('no screen colours a person by stage alone', !/STAGE_COL\[[^\]]*\.stage\]|nx-\$\{esc\([^}]*\.stage/.test(R('nudge/nudge.js')));
   const g2 = h => T.people(new Map([[1, row({ A: 'Name', B: 'Referral', C: h })], [2, row({ A: 'X', B: 3, C: 'A @ X' })]]), S, TT, today).col;
   eq('column names', ['Referred for', 'Referral For', 'Jobs Referred', 'Referred for (job)'].map(h => [g2(h)['Referred for'], g2(h).Referrals].join('')), ['CB', 'CB', 'CB', 'CB']);
 

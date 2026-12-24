@@ -107,6 +107,14 @@ const section = s => console.log('• ' + s);
   ok('a new job never takes over a renamed one', JR.text(jobs[4], jobs, { 'etch, senior @ tsmc': 'b' }) !== 'Etch, Senior @ TSMC');
   const refd = v => T.derive({ row: 2, Name: 'X', ...v }, S, TT, today);
   eq('naming a job counts as a referral', [refd({ 'Referred for': 'A @ X' }).refs, refd({ 'Referred for': 'A @ X', Referrals: 20 }).refs, refd({ 'Referred for': 'A @ X' }).stage], [1, 20, 'Referrer']);
+  // Every mix of statuses: a referral always shows gold; without one the stage shows as itself. Reminders follow the stage.
+  const mixes = [{}]; for (const [h, vals] of Object.entries({ Referrals: [null, 0, 1, 'Yes', 'Yes (2)'], 'Referred for': [null, 'A @ X'], 'Connected?': [null, 'Yes'], 'Accepted?': [null, 'Yes'], 'In touch?': [null, 'Yes'], 'Pause follow-ups?': [null, 'Y'], 'Nudge 3 sent?': [null, 'Y'] }))
+    mixes.push(...mixes.splice(0).flatMap(m => vals.map(v => ({ ...m, [h]: v, ...(h === 'Nudge 3 sent?' ? { 'Nudge 1 sent?': v, 'Nudge 2 sent?': v } : {}) }))));
+  const wrong = mixes.filter(m => { const p = refd(m), gold = !!m.Referrals || !!m['Referred for'];
+    return p.tone !== (gold ? 'Referrer' : p.stage) || !p.label.startsWith(p.tone) || ((m['In touch?'] || m['Pause follow-ups?']) && p.next !== null); });
+  eq(`gold for a referral in all ${mixes.length} status mixes`, [mixes.length, wrong], [320, []]);
+  eq('the other status still shows', [refd({ Referrals: 1, 'In touch?': 'Yes' }), refd({ Referrals: 1, 'Pause follow-ups?': 'Y' }), refd({ Referrals: 1 }), refd({ 'In touch?': 'Yes' })].map(p => p.label), ['Referrer · in touch', 'Referrer · paused', 'Referrer', 'In touch']);
+  ok('no screen colours a person by stage alone', !/STAGE_COL\[[^\]]*\.stage\]|nx-\$\{esc\([^}]*\.stage/.test(R('nudge/nudge.js')));
   const g2 = h => T.people(new Map([[1, row({ A: 'Name', B: 'Referral', C: h })], [2, row({ A: 'X', B: 3, C: 'A @ X' })]]), S, TT, today).col;
   eq('column names', ['Referred for', 'Referral For', 'Jobs Referred', 'Referred for (job)'].map(h => [g2(h)['Referred for'], g2(h).Referrals].join('')), ['CB', 'CB', 'CB', 'CB']);
 

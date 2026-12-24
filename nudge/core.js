@@ -461,6 +461,9 @@ const Tracker = (() => {
     else if (replied) stage = 'Replied';
     else if (accepted && fs < 3) stage = 'Accepted';
     else if (fs >= 3) stage = 'Gone quiet';
+    // How a person is shown. Whoever referred you is gold everywhere, even when they're also In touch or Paused;
+    // `stage` alone still decides who gets nudged.
+    const tone = refs > 0 ? 'Referrer' : stage, label = tone === stage ? stage : `Referrer · ${stage.toLowerCase()}`;
     let next = null, action = '';
     // No reminders for people who haven't replied: LinkedIn won't let you message someone who hasn't accepted.
     if (stage === 'Waiting') {
@@ -485,7 +488,7 @@ const Tracker = (() => {
       + (Y('Call / chat held?') ? S.wcall : 0)
       + (['Alumni', 'Warm intro', 'Met in person', 'Inbound'].includes(rel) ? S.wwarm : 0)
       + (tier === 'Tier 1' ? S.wt1 : tier === 'Tier 2' ? S.wt2 : tier === 'Tier 3' ? S.wt3 : 0);
-    return Object.assign(p, { green: replied || inTouch, inTouch, accepted: accepted || inTouch, warmth, refs, refsTyped, fs, dtc, nbg, last, stage, next, action, status, tier, score, overdue: next !== null && next < today ? today - next : 0 });
+    return Object.assign(p, { green: replied || inTouch, inTouch, accepted: accepted || inTouch, warmth, refs, refsTyped, fs, dtc, nbg, last, stage, tone, label, next, action, status, tier, score, overdue: next !== null && next < today ? today - next : 0 });
   }
 
   return { todaySerial, toDate, settings, tiers, people, derive, INPUTS, DATES, yes, parseDate, colName: (n) => { let s = ''; while (n > 0) { const m = (n - 1) % 26; s = String.fromCharCode(65 + m) + s; n = Math.floor((n - 1) / 26); } return s; } };

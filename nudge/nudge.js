@@ -529,7 +529,7 @@
   }
   function cardHTML(p) {
     const li = typeof p['LinkedIn URL'] === 'string' && /^https:\/\//.test(p['LinkedIn URL']) ? ` · <a href="${esc(p['LinkedIn URL'])}" target="_blank" rel="noopener">LinkedIn ↗</a>` : '';
-    const when = p.status === 'Late' ? `${p.overdue} day${p.overdue === 1 ? '' : 's'} late` : p.status === 'Today' ? 'Due today' : p.plan ? `📅 ${fmtD(p.next)}` : p.next ? `Due ${fmt(p.next)}` : p.stage;
+    const when = p.status === 'Late' ? `${p.overdue} day${p.overdue === 1 ? '' : 's'} late` : p.status === 'Today' ? 'Due today' : p.plan ? `📅 ${fmtD(p.next)}` : p.next ? `Due ${fmt(p.next)}` : p.label;
     const last = p.last ? `last touch ${fmt(p.last)}` : 'no dates on file yet';
     const main = planDue(p) ? `<button class="p" onclick="NX.act(${p.row},'sent')" title="Logs that you messaged them today">Sent ✓</button>${p.green ? `<button onclick="NX.act(${p.row},'ref')">+1 referral</button>` : `<button onclick="NX.act(${p.row},'green')">They replied</button>`}`
       : p.stage === 'Waiting' ? `<button class="p" onclick="NX.act(${p.row},'accept')">They accepted</button><button onclick="NX.act(${p.row},'green')">They replied</button>`
@@ -537,7 +537,7 @@
       ? `<button class="p" onclick="NX.act(${p.row},'nudge')">Sent ${p.fs === 2 ? 'last nudge' : 'nudge #' + (p.fs + 1)}</button><button onclick="NX.act(${p.row},'green')">They replied</button>${accMark(p) ? `<button class="g" onclick="NX.act(${p.row},'unaccept')" title="Move them back to Waiting">Not accepted yet</button>` : ''}`
       : `<button class="p" onclick="NX.act(${p.row},'checkin')">Checked in</button><button onclick="NX.act(${p.row},'ref')">+1 referral</button>`;
     return `<div class="nx-card nx-${esc(p.status.replace(' ', ''))}"><div style="flex:1;min-width:0">
-      <div><b>${esc(p.Name)}</b> <span class="nx-chip nx-${esc((p.status || p.stage).replace(' ', ''))}">${esc(when)}</span></div>
+      <div><b>${esc(p.Name)}</b> <span class="nx-chip nx-${esc((p.status || p.tone).replace(' ', ''))}">${esc(when)}</span></div>
       <div class="m">${esc([p.Role, p.Company].filter(Boolean).join(' at '))}${p.Relation ? ' · ' + esc(p.Relation) : ''}${li}</div>
       <div style="margin-top:4px">${p.plan ? `📅 <b>${esc(p.action)}</b>` : p.action ? `Send: <b>${esc(p.action)}</b>` : p.stage === 'Paused' ? 'Left alone' : 'Nothing due'} <span class="m">(${esc(last)})</span> ${jobsChip(p)}</div>${refLine(p)}</div>
       <div class="nx-acts">${main}<button onclick="NX.schedule(${p.row})" title="Pick the day Arachne reminds you">📅 ${p.plan ? 'Reschedule' : 'Schedule'}</button><button onclick="NX.refPick(${p.row})" title="Record which job they referred you for">Referred me for…</button>${p.inTouch ? `<button class="g" onclick="NX.act(${p.row},'untouch')" title="Start suggesting follow-ups again">Not in touch</button>` : `<button class="g nx-touch" onclick="NX.act(${p.row},'touch')" title="You talk regularly: stop nudging">✓ In touch</button>`}<button class="g" onclick="NX.edit(${p.row})">Open</button><button class="g" onclick="NX.act(${p.row},'pause')" title="No more reminders for this person">Leave alone</button></div>${p.plan && p.plan.msg ? `<div class="nx-pm"><span>${esc(p.plan.msg)}</span><button onclick="NX.scCopy(${p.row})">Copy message</button></div>` : ''}</div>`;
@@ -693,14 +693,14 @@
   // ---------- People ----------
   function filtered() {
     const qq = N.pq.trim().toLowerCase(), k = coKey(N.pq);
-    const l = N.data.list.filter(p => (!N.pstage || p.stage === N.pstage) && (!qq || [p.Name, p.Company, p.Role, p.Notes, p.Relation, p.Batch].some(v => String(v ?? '').toLowerCase().includes(qq)) || (k && coKey(p.Company) === k)));
+    const l = N.data.list.filter(p => (!N.pstage || p.stage === N.pstage || p.tone === N.pstage) && (!qq || [p.Name, p.Company, p.Role, p.Notes, p.Relation, p.Batch].some(v => String(v ?? '').toLowerCase().includes(qq)) || (k && coKey(p.Company) === k)));
     const cmp = { next: (a, b) => (a.next ?? 1e9) - (b.next ?? 1e9), score: (a, b) => b.score - a.score, warmth: (a, b) => b.warmth - a.warmth || b.refs - a.refs, refs: (a, b) => b.refs - a.refs || b.score - a.score, name: (a, b) => String(a.Name).localeCompare(String(b.Name)), company: (a, b) => String(a.Company ?? '').localeCompare(String(b.Company ?? '')) }[N.psort];
     return l.sort(cmp);
   }
   function rows() {
     const l = filtered();
     const tierSel = p => p.Company && N.hasTiers ? `<select onclick="event.stopPropagation()" onchange="NX.tier(${p.row},this.value)" aria-label="Tier">${['', 'Tier 1', 'Tier 2', 'Tier 3'].map(t => `<option value="${t}"${(p.tier === t || (!t && p.tier === 'Unrated')) ? ' selected' : ''}>${t || 'Unrated'}</option>`).join('')}</select>` : '';
-    return { n: l.length, html: l.map(p => { const nj = p.Company ? jobsAt(p.Company).length : 0; return `<tr class="nx-row" onclick="NX.edit(${p.row})"><td><b>${esc(p.Name)}</b><br><span class="m">${esc(p.Role)}</span></td><td>${esc(p.Company)}${nj ? `<br><a href="#" class="m" onclick="event.stopPropagation();NX.jobs(${p.row});return false">💼 ${nj} job${nj > 1 ? 's' : ''}</a>` : ''}</td>${N.hasTiers ? `<td>${tierSel(p)}</td>` : ''}<td><span class="nx-chip nx-${esc(p.stage.replace(' ', ''))}">${esc(p.stage)}</span></td><td>${p.next ? `<span class="nx-chip nx-${esc(p.status.replace(' ', ''))}">${esc(p.status === 'Late' ? p.overdue + 'd late' : p.status === 'Today' ? 'Today' : fmt(p.next))}${p.plan ? ' 📅' : ''}</span>` : ''}</td><td class="nx-num">${p.fs}</td><td class="nx-num">${p.warmth || ''}</td><td class="nx-num">${p.refs || ''}</td><td class="nx-num">${p.score}</td></tr>`; }).join('') };
+    return { n: l.length, html: l.map(p => { const nj = p.Company ? jobsAt(p.Company).length : 0; return `<tr class="nx-row" onclick="NX.edit(${p.row})"><td><b>${esc(p.Name)}</b><br><span class="m">${esc(p.Role)}</span></td><td>${esc(p.Company)}${nj ? `<br><a href="#" class="m" onclick="event.stopPropagation();NX.jobs(${p.row});return false">💼 ${nj} job${nj > 1 ? 's' : ''}</a>` : ''}</td>${N.hasTiers ? `<td>${tierSel(p)}</td>` : ''}<td><span class="nx-chip nx-${esc(p.tone.replace(' ', ''))}">${esc(p.label)}</span></td><td>${p.next ? `<span class="nx-chip nx-${esc(p.status.replace(' ', ''))}">${esc(p.status === 'Late' ? p.overdue + 'd late' : p.status === 'Today' ? 'Today' : fmt(p.next))}${p.plan ? ' 📅' : ''}</span>` : ''}</td><td class="nx-num">${p.fs}</td><td class="nx-num">${p.warmth || ''}</td><td class="nx-num">${p.refs || ''}</td><td class="nx-num">${p.score}</td></tr>`; }).join('') };
   }
   function people() {
     const r = rows();
@@ -739,7 +739,7 @@
       <div class="nxf-head"><span class="av nx-av nxf-av" id="nxf-av">${esc((String(v('Name') || '?').trim()[0] || '+').toUpperCase())}</span>
         <div class="nxf-who">${inp('Name', 'Name, or paste their LinkedIn link', ' class="nxf-name" autocomplete="off" oninput="NX.fName(this)"')}
           <div class="nxf-sub">${inp('Role', 'Role', ' class="nxf-ghost" list="nxf-roles" autocomplete="off"')}<span class="m">at</span>${inp('Company', 'Company', ' class="nxf-ghost" list="nxf-cos" autocomplete="off"')}</div>
-          <div class="m nxf-meta">${isNew ? `New row ${r} in "${esc(N.sheet)}"` : `<span class="nx-chip nx-${esc(p.stage.replace(' ', ''))}">${esc(p.stage)}</span> Row ${r} · value ${p.score}`}${nj.length ? ` · 💼 ${nj.map(j => `<a href="#" onclick="closeM();openJob('${j.id}');return false">${esc(j.title || 'Untitled')}</a>`).join(', ')}` : ''}</div></div>
+          <div class="m nxf-meta">${isNew ? `New row ${r} in "${esc(N.sheet)}"` : `<span class="nx-chip nx-${esc(p.tone.replace(' ', ''))}">${esc(p.label)}</span> Row ${r} · value ${p.score}`}${nj.length ? ` · 💼 ${nj.map(j => `<a href="#" onclick="closeM();openJob('${j.id}');return false">${esc(j.title || 'Untitled')}</a>`).join(', ')}` : ''}</div></div>
         <a id="nxf-li" class="nxf-libtn" href="${/^https:\/\//.test(li) ? esc(li) : '#'}" target="_blank" rel="noopener"${/^https:\/\//.test(li) ? '' : ' hidden'}>in ↗</a><button class="g" onclick="closeM()" title="Close (Esc)">✕</button></div>
       ${dl('nxf-cos', [...L.map(x => x.Company), ...S.jobs.map(x => x.company)])}${dl('nxf-roles', L.map(x => x.Role))}${dl('nxf-locs', L.map(x => x.Location))}
 
@@ -958,7 +958,7 @@
       ${avg ? `<div class="nx-legend"><span class="nx-dash"></span>Your average, ${pct(Math.round(c.avg * 1000), 1000)}${rows.some(r => r.thin) ? ' · faded rows have fewer than 3 people' : ''}</div>` : ''}`;
   }
   function leader(c) {
-    return `<ol class="nx-lead">${c.leader.map((p, i) => `<li onclick="NX.edit(${p.row})" title="Open ${esc(p.Name)}"><span class="nx-rank">${i + 1}</span><span class="av nx-av${i === 0 ? ' top' : ''}">${esc(String(p.Name || '?').trim()[0].toUpperCase())}</span><span class="nx-who"><b>${esc(p.Name)}</b><small class="m">${esc([p.Role, p.Company].filter(Boolean).join(' · '))}</small></span><span class="nx-chip nx-${esc(p.stage.replace(' ', ''))}">${esc(p.stage)}</span><span class="nx-refs">${p.refs ? `<b>${p.refs}</b> referral${p.refs > 1 ? 's' : ''}` : ''}${p.warmth ? `<i class="nx-heat" title="Warmth ${p.warmth} of 5">${'●'.repeat(p.warmth)}<span>${'●'.repeat(5 - p.warmth)}</span></i>` : ''}</span><span class="nx-score"><b>${p.score}</b><small class="m">value</small></span></li>`).join('')}</ol>`;
+    return `<ol class="nx-lead">${c.leader.map((p, i) => `<li onclick="NX.edit(${p.row})" title="Open ${esc(p.Name)}"><span class="nx-rank">${i + 1}</span><span class="av nx-av${i === 0 ? ' top' : ''}">${esc(String(p.Name || '?').trim()[0].toUpperCase())}</span><span class="nx-who"><b>${esc(p.Name)}</b><small class="m">${esc([p.Role, p.Company].filter(Boolean).join(' · '))}</small></span><span class="nx-chip nx-${esc(p.tone.replace(' ', ''))}">${esc(p.label)}</span><span class="nx-refs">${p.refs ? `<b>${p.refs}</b> referral${p.refs > 1 ? 's' : ''}` : ''}${p.warmth ? `<i class="nx-heat" title="Warmth ${p.warmth} of 5">${'●'.repeat(p.warmth)}<span>${'●'.repeat(5 - p.warmth)}</span></i>` : ''}</span><span class="nx-score"><b>${p.score}</b><small class="m">value</small></span></li>`).join('')}</ol>`;
   }
   const card = (c, big) => `<section class="nx-cc${big ? ' big' : ''}"><header><h3>${esc(c.title)}</h3><p class="m">${esc(c.sub)}</p></header>${c.leader ? leader(c) : bars(c)}</section>`;
   function hero(s, f) {
@@ -1069,7 +1069,7 @@
     }
     const others = l.filter(p => !w || p !== w.p).sort((a, b) => b.refs - a.refs || (b.green - a.green) || b.score - a.score).slice(0, 5);
     return `<div class="nx-way"><div class="nx-way-h"><b>Your way in at ${esc(company)}</b><span class="m">${l.length} ${l.length === 1 ? 'person' : 'people'} · ${g} replied · ${r} referral${r === 1 ? '' : 's'}</span></div>${top}
-      ${others.length ? `<div class="nx-way-more">${others.map(p => `<a href="#" onclick="closeM();NX.edit(${p.row});return false" class="nx-way-p"><span class="nx-chip nx-${esc(p.stage.replace(' ', ''))}">${esc(p.stage)}</span> ${esc(p.Name)}</a>`).join('')}${l.length > others.length + (w ? 1 : 0) ? `<a href="#" class="m" onclick="closeM();view='contacts';NX.cweb(${co});return false">all ${l.length} →</a>` : ''}</div>` : ''}</div>`;
+      ${others.length ? `<div class="nx-way-more">${others.map(p => `<a href="#" onclick="closeM();NX.edit(${p.row});return false" class="nx-way-p"><span class="nx-chip nx-${esc(p.tone.replace(' ', ''))}">${esc(p.label)}</span> ${esc(p.Name)}</a>`).join('')}${l.length > others.length + (w ? 1 : 0) ? `<a href="#" class="m" onclick="closeM();view='contacts';NX.cweb(${co});return false">all ${l.length} →</a>` : ''}</div>` : ''}</div>`;
   }
 
   // ---------- Contacts: everyone in one place (Excel tracker people + contacts saved inside jobs) ----------
@@ -1077,7 +1077,7 @@
   function allContacts() {
     const list = [], byName = new Map();
     for (const p of (N.data ? N.data.list : [])) {
-      const c = { kind: 'person', p, name: String(p.Name).trim(), role: p.Role || '', company: p.Company || '', linkedin: p['LinkedIn URL'] || '', email: '', stage: p.stage, relation: p.Relation || '',
+      const c = { kind: 'person', p, name: String(p.Name).trim(), role: p.Role || '', company: p.Company || '', linkedin: p['LinkedIn URL'] || '', email: '', stage: p.stage, tone: p.tone, label: p.label, relation: p.Relation || '',
         refs: p.refs, warmth: p.warmth, last: p.last, status: p.status, overdue: p.overdue, score: p.score, jobs: p.Company ? jobsAt(p.Company) : [], notes: p.Notes || '' };
       list.push(c); byName.set(c.name.toLowerCase(), c);
     }
@@ -1085,13 +1085,13 @@
       const nm = String(x.name || '').trim(); if (!nm) continue;
       const hit = byName.get(nm.toLowerCase());
       if (hit) { if (!hit.jobs.includes(j)) hit.jobs.push(j); hit.email = hit.email || x.email || ''; hit.linkedin = hit.linkedin || x.linkedin || ''; continue; }
-      list.push({ kind: 'job', j, name: nm, role: x.role || '', company: j.company || '', linkedin: x.linkedin || '', email: x.email || '', stage: 'Job contact', relation: '', refs: 0, warmth: 0, last: null, status: '', overdue: 0, score: -1, jobs: [j], notes: x.notes || '' });
+      list.push({ kind: 'job', j, name: nm, role: x.role || '', company: j.company || '', linkedin: x.linkedin || '', email: x.email || '', stage: 'Job contact', tone: 'Job contact', label: 'Job contact', relation: '', refs: 0, warmth: 0, last: null, status: '', overdue: 0, score: -1, jobs: [j], notes: x.notes || '' });
     }
     return list;
   }
   function cFiltered() {
     const q = C.q.trim().toLowerCase();
-    const l = allContacts().filter(c => (!C.src || (C.src === 'tracker' ? c.kind === 'person' : c.kind === 'job' || c.jobs.length)) && (!C.stage || c.stage === C.stage)
+    const l = allContacts().filter(c => (!C.src || (C.src === 'tracker' ? c.kind === 'person' : c.kind === 'job' || c.jobs.length)) && (!C.stage || c.stage === C.stage || c.tone === C.stage)
       && (!q || [c.name, c.role, c.company, c.relation, c.notes, c.email].some(v => String(v).toLowerCase().includes(q))));
     const cmp = { value: (a, b) => b.refs - a.refs || b.score - a.score, recent: (a, b) => (b.last || 0) - (a.last || 0), warmth: (a, b) => b.warmth - a.warmth || b.refs - a.refs, name: (a, b) => a.name.localeCompare(b.name), company: (a, b) => a.company.localeCompare(b.company) || a.name.localeCompare(b.name) }[C.sort];
     return l.sort(cmp);
@@ -1105,7 +1105,7 @@
     return `<div class="nxc-card${c.refs ? ' ref' : c.stage === 'Replied' ? ' rep' : ''}" onclick="${open}" title="Open ${esc(c.name)}">
       <span class="nxc-src">${c.kind === 'person' ? 'Tracker' : 'Job contact'}</span>
       <div class="nxc-h">${av(c.company || c.name)}<div class="t"><b>${esc(c.name)}</b><span class="m">${esc(c.role || '—')}</span><span class="m">${esc(c.company)}</span></div></div>
-      <div class="nxc-chips">${c.kind === 'person' ? `<span class="nx-chip nx-${esc(c.stage.replace(' ', ''))}">${esc(c.stage)}</span>` : ''}${due}${c.relation ? `<span class="tag">${esc(c.relation)}</span>` : ''}${c.refs ? `<span class="nx-chip nx-Referrer">${c.refs} referral${c.refs > 1 ? 's' : ''}</span>` : ''}${c.warmth ? `<i class="nx-heat" style="display:inline" title="Warmth ${c.warmth} of 5">${'●'.repeat(c.warmth)}<span>${'●'.repeat(5 - c.warmth)}</span></i>` : ''}</div>${c.p ? refLine(c.p) : ''}
+      <div class="nxc-chips">${c.kind === 'person' ? `<span class="nx-chip nx-${esc(c.tone.replace(' ', ''))}">${esc(c.label)}</span>` : ''}${due}${c.relation ? `<span class="tag">${esc(c.relation)}</span>` : ''}${c.refs ? `<span class="nx-chip nx-Referrer">${c.refs} referral${c.refs > 1 ? 's' : ''}</span>` : ''}${c.warmth ? `<i class="nx-heat" style="display:inline" title="Warmth ${c.warmth} of 5">${'●'.repeat(c.warmth)}<span>${'●'.repeat(5 - c.warmth)}</span></i>` : ''}</div>${c.p ? refLine(c.p) : ''}
       <div class="nxc-f"><span>${c.last ? 'Last touch ' + esc(fmt(c.last)) : c.kind === 'job' ? 'Saved in a job' : 'No dates yet'}</span><span class="nxc-links">${c.p ? `<a href="#" onclick="event.stopPropagation();NX.refPick(${c.p.row});return false" title="Record which job they referred you for">＋ Referral</a>` : ''}${jobs}${li}${em}</span></div></div>`;
   }
   function cBody() {
@@ -1186,7 +1186,7 @@
         const lab = esc(it.c ? it.c.name : it.j.title || 'Job'), right = x >= g.x;
         const tag = `<text class="nxw-n" x="${f(x + (right ? 8 : -8))}" y="${f(y + 4)}" text-anchor="${right ? 'start' : 'end'}">${lab}</text>`;
         const hit = `<circle class="nxw-dh" cx="${f(x)}" cy="${f(y)}" r="9"/>`;
-        if (it.c) return `<g class="nxw-d" onclick="event.stopPropagation();${it.c.kind === 'person' ? `NX.edit(${it.c.p.row})` : `openJob('${it.c.j.id}')`}">${hit}<circle class="nxw-p" cx="${f(x)}" cy="${f(y)}" r="${it.c.refs ? 6 : g.small ? 3.5 : 4.5}" fill="${STAGE_COL[it.c.stage] || '#A3AEC2'}"/>${tag}<title>${esc(it.c.name)} · ${esc(it.c.stage)}${it.c.refs ? ` · ${it.c.refs} referral${it.c.refs > 1 ? 's' : ''}` : ''}. Click to open.</title></g>`;
+        if (it.c) return `<g class="nxw-d" onclick="event.stopPropagation();${it.c.kind === 'person' ? `NX.edit(${it.c.p.row})` : `openJob('${it.c.j.id}')`}">${hit}<circle class="nxw-p" cx="${f(x)}" cy="${f(y)}" r="${it.c.refs ? 6 : g.small ? 3.5 : 4.5}" fill="${STAGE_COL[it.c.tone] || '#A3AEC2'}"/>${tag}<title>${esc(it.c.name)} · ${esc(it.c.label)}${it.c.refs ? ` · ${it.c.refs} referral${it.c.refs > 1 ? 's' : ''}` : ''}. Click to open.</title></g>`;
         const ap = !savedCol(colOf(it.j)) || it.j.applied, s2 = g.small ? 4 : 5;
         return `<g class="nxw-d" onclick="event.stopPropagation();openJob('${it.j.id}')">${hit}<rect class="nxw-j${ap ? '' : ' saved'}" x="${f(x - s2)}" y="${f(y - s2)}" width="${s2 * 2}" height="${s2 * 2}" rx="1.5" transform="rotate(45 ${f(x)} ${f(y)})"/>${tag}<title>${esc(it.j.title || 'Job')} · ${esc(colName(it.j.col))}${refBy(it.j).length ? ` · referred by ${esc(refBy(it.j).map(p => p.Name).join(', '))}` : ''}. Click to open.</title></g>`;
       }).join('');

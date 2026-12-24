@@ -198,6 +198,42 @@ const NudgeCore = (env) => {
   return { open, grid, getValue, rawCell, setValue, setRaw, save, colName, colIdx, splitRef };
 };
 
+// ---- Referrals per job: the tracker's "Referred for" cell, e.g. "Process Engineer @ Intel; Yield Engineer @ TSMC" ----
+const JobRefs = (() => {
+  const coKey = s => String(s || '').toLowerCase().replace(/[.,'’]/g, '').replace(/&/g, ' and ')
+    .replace(/\b(inc|llc|ltd|limited|corp|corporation|co|company|plc|gmbh|group|holdings|technologies|technology)\b/g, '').replace(/\s+/g, ' ').trim();
+  const flat = s => String(s ?? '').toLowerCase().replace(/\s+/g, ' ').trim();
+  const clean = s => String(s ?? '').replace(/[;\r\n]+/g, ',').replace(/\s+/g, ' ').trim();
+  // One job per line, or separated by semicolons. A bare Yes/No says nothing about which job, so it isn't an entry.
+  const split = v => { const seen = new Set(); return String(v ?? '').split(/[;\r\n]+/).map(s => s.trim()).filter(s => s && !/^(yes|y|no|n|-|–)$/i.test(s) && !seen.has(flat(s)) && seen.add(flat(s))); };
+  const join = list => list.join('; ') || null;
+  const base = j => clean(`${j.title || 'Untitled'} @ ${j.company || '?'}`);
+  // What Arachne writes for a job. Jobs with the same title and company get a [tag] to tell them apart.
+  function text(j, jobs, ids = {}) {
+    const b = base(j), twins = jobs.filter(x => x !== j && flat(base(x)) === flat(b)), held = ids[flat(b)];
+    if (!twins.length && (!held || held === j.id || !jobs.some(x => x.id === held))) return b;
+    const tags = x => [x.jobId, x.location, x.added ? 'saved ' + String(x.added).slice(0, 10) : '', x.id].map(clean);
+    const mine = tags(j), i = mine.findIndex((t, k) => t && !twins.some(x => flat(tags(x)[k]) === flat(t)));
+    return `${b} [${mine[i < 0 ? 3 : i]}]`;
+  }
+  // Which job an entry means. `ids` remembers entries already matched, so renaming a job keeps its referrals.
+  // Typed by hand: the company can be left out (the person's own is assumed), as can part of the title, if only one job fits.
+  function find(entry, company, jobs, ids = {}) {
+    const e = flat(entry), known = ids[e] && jobs.find(j => j.id === ids[e]); if (known) return { j: known, exact: true };
+    const full = jobs.filter(j => flat(text(j, jobs, ids)) === e); if (full.length === 1) return { j: full[0], exact: true };
+    const m = /^(.*\S)\s*(?:@|\bat\b)\s*(.+?)$/i.exec(entry.replace(/\s*\[[^\]]*\]$/, '')), named = m && jobs.some(j => coKey(j.company) === coKey(m[2]));
+    const id = jobs.filter(j => j.jobId && flat(j.jobId) === e.replace(/^#/, '')); if (id.length === 1) return { j: id[0] };
+    if (m && !named && /@/.test(entry)) return null; // names a company that has no jobs on the board
+    const co = coKey(named ? m[2] : company), title = flat(named ? m[1] : entry), here = jobs.filter(j => co && coKey(j.company) === co);
+    const same = here.filter(j => flat(clean(j.title)) === title); if (same.length) return same.length === 1 ? { j: same[0] } : null;
+    const words = title.split(/[^a-z0-9+#]+/).filter(Boolean), part = here.filter(j => { const t = new Set(flat(j.title).split(/[^a-z0-9+#]+/)); return words.length && words.every(w => t.has(w)); });
+    if (part.length) return part.length === 1 ? { j: part[0] } : null;
+    const only = jobs.filter(j => coKey(j.company) && coKey(j.company) === coKey(entry)); // just a company name
+    return only.length === 1 ? { j: only[0] } : null;
+  }
+  return { coKey, flat, split, join, text, find };
+})();
+
 // ---- Tracker logic: mirrors the formulas in the workbook ----
 const Tracker = (() => {
   const EPOCH = Date.UTC(1899, 11, 30);
@@ -237,13 +273,14 @@ const Tracker = (() => {
   }
   const INPUTS = ['Name', 'Company', 'Role', 'Location', 'LinkedIn URL', 'Relation', 'Intro via', 'Batch', 'Date sent', 'Connected?', 'Connected date',
     'Nudge 1 sent?', 'Nudge 1 date', 'Nudge 2 sent?', 'Nudge 2 date', 'Nudge 3 sent?', 'Nudge 3 date', 'Referrals', 'First referral date',
-    'Call / chat held?', 'Call date', 'Last check-in', 'Pause follow-ups?', 'Notes', 'Connection message', 'Warmth', 'Reply speed', 'Accepted?', 'In touch?'];
+    'Call / chat held?', 'Call date', 'Last check-in', 'Pause follow-ups?', 'Notes', 'Connection message', 'Warmth', 'Reply speed', 'Accepted?', 'In touch?', 'Referred for'];
   // Other names for the same columns, most specific first. Matching ignores case and extra spaces.
   const ALIASES = {
     'Date sent': ['Date Request Sent', 'Request Sent', 'Date Sent', 'Date Messaged', 'Date', 'Sent'],
     'Connected?': ['Response', 'Responded', 'Replied', 'Connected'],
     'Connected date': ['Date First Reply', 'First Reply', 'First Reply Date', 'Reply Date', 'Date Replied'],
     'Referrals': ['Referral', 'Referred'],
+    'Referred for': ['Referral For', 'Referred To', 'Referred Job', 'Referred Jobs', 'Referral Job', 'Referral Jobs', 'Job Referred', 'Jobs Referred', 'Job Referral'],
     'Warmth': ['Warmth Score', 'Warmth (1-5)', 'Warmth'],
     'Reply speed': ['Reply Speed (days)', 'Reply Speed', 'Days to Reply'],
     'Notes': ['Note'],
@@ -277,7 +314,7 @@ const Tracker = (() => {
     for (const h of INPUTS) if (!col[h] && byNorm[norm(h)]) col[h] = byNorm[norm(h)][1];
     for (const [h, alts] of Object.entries(ALIASES)) if (!col[h]) { const a = alts.find((x) => byNorm[norm(x)]); if (a) { col[h] = byNorm[norm(a)][1]; alias[h] = byNorm[norm(a)][0]; } }
     // Last resort: a header that merely contains a telling word, e.g. "Warmth (1–5 scale)" or "First reply on".
-    const LOOSE = { 'Warmth': /warmth/, 'Connected date': /first ?reply|repl(y|ied) (date|on)/, 'Date sent': /request sent|date sent|sent on/, 'Reply speed': /reply speed|days to (reply|respond)/, 'Accepted?': /accept/, 'In touch?': /in touch|in contact|active contact|long.?term|regular contact/ };
+    const LOOSE = { 'Warmth': /warmth/, 'Connected date': /first ?reply|repl(y|ied) (date|on)/, 'Date sent': /request sent|date sent|sent on/, 'Reply speed': /reply speed|days to (reply|respond)/, 'Accepted?': /accept/, 'In touch?': /in touch|in contact|active contact|long.?term|regular contact/, 'Referred for': /referr\w* (for|to|jobs?)\b|jobs? referr/ };
     for (const [h, re] of Object.entries(LOOSE)) if (!col[h]) { const k = Object.keys(byNorm).find((x) => re.test(x)); if (k) { col[h] = byNorm[k][1]; alias[h] = byNorm[k][0]; } }
     let maxCol = 0; for (const c of head.keys()) { let n = 0; for (const ch of c) n = n * 26 + (ch.charCodeAt(0) - 64); maxCol = Math.max(maxCol, n); }
     if (!col.Name) throw new Error('The Contacts tab needs a "Name" column in row 1.');
@@ -300,7 +337,8 @@ const Tracker = (() => {
     const Y = (h) => yes(p[h]);
     const n = (h) => (typeof p[h] === 'number' ? p[h] : 0);
     const refNum = /\d+/.exec(String(p.Referrals ?? '')); // "13", "Yes (2)", "2 referrals" all read as the number
-    const refs = typeof p.Referrals === 'number' ? p.Referrals : refNum ? +refNum[0] : /^\s*y/i.test(String(p.Referrals ?? '')) || yes(p.Referrals) ? 1 : 0;
+    const refsTyped = typeof p.Referrals === 'number' ? p.Referrals : refNum ? +refNum[0] : /^\s*y/i.test(String(p.Referrals ?? '')) || yes(p.Referrals) ? 1 : 0;
+    const refs = Math.max(refsTyped, JobRefs.split(p['Referred for']).length); // naming a job counts, even with no number typed
     const fs = (Y('Nudge 1 sent?') ? 1 : 0) + (Y('Nudge 2 sent?') ? 1 : 0) + (Y('Nudge 3 sent?') ? 1 : 0);
     const sent = n('Date sent'), cd = n('Connected date');
     // Replying is shown by a Yes in Response or by a first-reply date.
@@ -342,10 +380,10 @@ const Tracker = (() => {
       + (Y('Call / chat held?') ? S.wcall : 0)
       + (['Alumni', 'Warm intro', 'Met in person', 'Inbound'].includes(rel) ? S.wwarm : 0)
       + (tier === 'Tier 1' ? S.wt1 : tier === 'Tier 2' ? S.wt2 : tier === 'Tier 3' ? S.wt3 : 0);
-    return Object.assign(p, { green: replied || inTouch, inTouch, accepted: accepted || inTouch, warmth, refs, fs, dtc, nbg, last, stage, next, action, status, tier, score, overdue: next !== null && next < today ? today - next : 0 });
+    return Object.assign(p, { green: replied || inTouch, inTouch, accepted: accepted || inTouch, warmth, refs, refsTyped, fs, dtc, nbg, last, stage, next, action, status, tier, score, overdue: next !== null && next < today ? today - next : 0 });
   }
 
   return { todaySerial, toDate, settings, tiers, people, derive, INPUTS, DATES, yes, parseDate, colName: (n) => { let s = ''; while (n > 0) { const m = (n - 1) % 26; s = String.fromCharCode(65 + m) + s; n = Math.floor((n - 1) / 26); } return s; } };
 })();
 
-if (typeof module !== 'undefined') module.exports = { NudgeCore, Tracker };
+if (typeof module !== 'undefined') module.exports = { NudgeCore, Tracker, JobRefs };

@@ -144,6 +144,10 @@ mark{background:#FDE68A;color:#000;border-radius:3px}.ok{color:#059669}.no{color
 .nxc-chips{display:flex;flex-wrap:wrap;gap:5px;align-items:center}.nxc-chips .tag{margin:0}
 .nxc-f{display:flex;justify-content:space-between;align-items:center;gap:8px;border-top:1px solid var(--bd);padding-top:9px;font-size:12px;color:var(--mut)}.nxc-f a{text-decoration:none;font-weight:600}.nxc-f a:hover{text-decoration:underline}.nxc-links{display:flex;gap:10px}
 .nxc-src{position:absolute;top:12px;right:12px;font-size:10px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--mut)}
+.nxr{border:1px solid var(--bd);border-radius:10px;padding:12px 14px;margin:0 0 12px;background:var(--card)}.nxr-h{display:flex;flex-wrap:wrap;gap:6px 8px;align-items:center;margin-bottom:8px}.nxr-h #nxf-jc{display:flex;flex-wrap:wrap;gap:6px}.nxr input{width:100%}.nxf-jobs{margin:12px 0 0}.nxf-jobs b{font-size:13.5px}
+.nxr-c{display:inline-flex;align-items:center;gap:4px;border-radius:999px;padding:3px 6px 3px 11px;font-size:13px;font-weight:600;background:rgba(245,158,11,.18);color:var(--tx)}.nxr-c a{color:inherit}.nxr-c button{all:unset;cursor:pointer;font-size:11px;padding:2px 5px;border-radius:50%;color:var(--mut)}.nxr-c button:hover,.nxr-c button:focus-visible{background:var(--bd);color:var(--tx)}.nxr-c.off{background:var(--wash);color:var(--mut)}
+.nxr-l{display:flex;flex-direction:column;gap:2px}.nxr-l:not(:empty){margin-top:6px}.nxr-l button{border:0;background:none;text-align:left;padding:7px 9px;border-radius:7px}.nxr-l button:hover,.nxr-l button:focus-visible{background:var(--wash)}.nxr-l p{margin:6px 9px}
+.nxr-t{font-size:12.5px;margin-top:4px}.nxr-b{margin-top:8px;font-size:12.5px;font-weight:600;color:color-mix(in srgb,#F59E0B 62%,var(--tx))}
 .nxc-co{grid-column:1/-1;display:flex;align-items:baseline;gap:10px;margin:10px 0 -2px;padding-bottom:6px;border-bottom:1px solid var(--bd)}.nxc-co h3{font-family:var(--serif);font-size:18px;margin:0}.nxc-co a{font-size:12px}
 .nxc-seg{display:inline-flex;border:1px solid var(--bd);border-radius:9px;overflow:hidden;background:var(--card)}.nxc-seg button{border:0;border-radius:0;padding:7px 12px;font-size:13px;color:var(--mut)}.nxc-seg button.on{background:var(--tx);color:var(--bg)}
 
@@ -358,6 +362,7 @@ function card(j){const days=(Date.now()-new Date(j.movedAt))/864e5,due=/^applied
  <div class="jh">${av(j.company||j.title)}<div style="flex:1;min-width:0"><b>${esc(j.title)||'Untitled'}</b><span class="m">${esc(j.company)}${j.location?' · '+esc(j.location):''}</span></div><button class="g" title="Priority" onclick="event.stopPropagation();star('${j.id}')">${j.star?'★':'☆'}</button></div>
  <div>${j.work?pl(j.work,WORKC[j.work]):''}${j.salary?pl(j.salary,'#1F4DB8'):''}${j.tags.slice(0,3).map(t=>`<span class="tag">${esc(t)}</span>`).join('')}</div>
  ${resById(j.resume)?`<div class="m" style="margin-top:8px">📄 ${esc(resLabel(resById(j.resume)))}</div>`:''}
+ ${window.NX?NX.jobBadge(j):''}
  ${due?`<div class="m" style="color:#d97706;margin-top:8px">⚠ Follow up — ${Math.floor(days)}d since applied</div>`:''}
  <div class="jf"><span class="m">${j.deadline?'⏰ '+j.deadline:ago(j.added)}${isUrl(j.url)?` · <a href="${esc(j.url)}" target="_blank" rel="noopener" title="Open job posting" onclick="event.stopPropagation()">🔗 Posting ↗</a>`:''}</span><span class="mv">${i>0?mv(-1,'‹'):''}${i<S.cols.length-1?mv(1,'›'):''}</span></div></div>`}
 function step(id,d){const j=J(id),k=S.cols.findIndex(c=>c.id==j.col)+d;if(k<0||k>=S.cols.length)return;moveJob(j,S.cols[k].id);render();toast('Moved to '+S.cols[k].name,1)}
@@ -535,17 +540,19 @@ function drawJob(){const j=J(cur);if(!j)return closeM();const inp=(k,l,t)=>`<div
  <div class="tabs">${['Overview','Details','Description','Notes','Contacts','Interviews','Tasks','Activity'].map(t=>`<button class="${t==tab?'on':''}" onclick="tab='${t}';drawJob()">${t}</button>`).join('')}</div>${b}<p style="margin-top:24px"><button class="no" onclick="delJob()">🗑 Delete job</button></p></div></div>`}
 function addSub(){const j=J(cur),k=tab.toLowerCase(),it={};SUB[k].forEach(x=>it[x[0]]=$('#s_'+x[0]).value);if(k=='tasks')it.done=false;j[k].push(it);log(j,'Added '+k.slice(0,-1));save();drawJob()}
 /* ===== desktop storage (file in the app data folder), undo/redo, toast ===== */
-let flushT=null,stt='local',hist=[],redo=[],undoing=false,addTo=null,toastT=null;
+let flushT=null,stt='local',hist=[],redo=[],histAt=0,nxRedo=false,undoing=false,addTo=null,toastT=null;
+/* Undo from any page: a change to the Excel tracker is undone by Nudge when it's the newest one. */
+const nxUndo=()=>!!window.NX&&NX.canUndo()&&(view=='nudge'||NX.lastUndo()>=histAt-50),nxRedoOk=()=>!!window.NX&&NX.canRedo()&&(view=='nudge'||nxRedo);
 const setSt=s=>{stt=s;chips()};
-function chips(){const st=$('#st');if(st){st.textContent={local:window.desk?'💾 Saved on this computer':'💾 Saved in this browser',saving:'⟳ Saving…',err:'⚠ Not saved — click to retry'}[stt];st.style.cursor=stt=='err'?'pointer':'default';st.onclick=stt=='err'?flush:null}const u=$('#ub'),r=$('#rb'),nx=view=='nudge'&&window.NX;if(u)u.disabled=!hist.length&&!(nx&&NX.canUndo());if(r)r.disabled=!redo.length&&!(nx&&NX.canRedo())}
+function chips(){const st=$('#st');if(st){st.textContent={local:window.desk?'💾 Saved on this computer':'💾 Saved in this browser',saving:'⟳ Saving…',err:'⚠ Not saved — click to retry'}[stt];st.style.cursor=stt=='err'?'pointer':'default';st.onclick=stt=='err'?flush:null}const u=$('#ub'),r=$('#rb');if(u)u.disabled=!hist.length&&!nxUndo();if(r)r.disabled=!redo.length&&!nxRedoOk()}
 function sync(){clearTimeout(flushT);setSt('saving');flushT=setTimeout(flush,300)}
 async function flush(){flushT=null;try{if(window.desk){setSt(await desk.save(JSON.stringify(S))?'local':'err')}else{localStorage.setItem('jh1',JSON.stringify(S));setSt('local')}}catch(e){setSt('err')}}
-function save(){const s=JSON.stringify(S);if(s!==lastStr){if(lastStr&&!undoing){hist.push(lastStr);if(hist.length>60)hist.shift();redo=[]}lastStr=s;sync()}chips()}
+function save(){const s=JSON.stringify(S);if(s!==lastStr){if(lastStr&&!undoing){hist.push(lastStr);histAt=Date.now();nxRedo=false;if(hist.length>60)hist.shift();redo=[]}lastStr=s;sync()}chips()}
 addEventListener('beforeunload',()=>{if(window.desk&&flushT){clearTimeout(flushT);desk.saveSync(JSON.stringify(S))}});
 addEventListener('dragover',e=>e.preventDefault());addEventListener('drop',e=>e.preventDefault());
 function restore(s){undoing=true;S=JSON.parse(s);document.documentElement.dataset.theme=S.set.theme||'';render();if(cur)drawJob();undoing=false}
-function undo(){if(view=='nudge'&&window.NX&&NX.canUndo())return NX.undo();undoS()}
-function redoIt(){if(view=='nudge'&&window.NX&&NX.canRedo())return NX.redo();redoS()}
+function undo(){if(nxUndo()){nxRedo=true;return NX.undo()}nxRedo=false;undoS()}
+function redoIt(){if(nxRedoOk())return NX.redo();redoS()}
 function undoS(){if(!hist.length)return toast('Nothing to undo');redo.push(lastStr);restore(hist.pop());toast('Undone')}
 function redoS(){if(!redo.length)return toast('Nothing to redo');hist.push(lastStr);restore(redo.pop());toast('Redone')}
 function toast(m,u){const t=$('#toast');t.hidden=false;t.innerHTML=esc(m)+(u?' <button onclick="undo()">Undo</button>':'');clearTimeout(toastT);toastT=setTimeout(()=>t.hidden=true,u?7000:2000)}

@@ -44,6 +44,14 @@ const section = s => console.log('• ' + s);
   eq('in touch: never nudged', by('Close Friend').next, null);
   eq('first empty row', d.firstEmpty, 7);
 
+  section('scheduled nudges');
+  const plan = (v, d) => { const p = T.derive({ row: 2, Name: 'X', ...v, plan: d === null ? null : { d: today + d, why: 'Ask about Monday', msg: '' } }, S, TT, today); return [p.status, p.next === null ? null : p.next - today, p.action]; };
+  const late = { 'Connected?': 'Y', 'Connected date': today - 90 };
+  eq('replaces the usual rhythm', [plan(late, null)[0], plan(late, 4)], ['Late', ['This week', 4, 'Ask about Monday']]);
+  eq('due on the day, late after it', [plan(late, 0)[0], plan(late, -1)[0], plan(late, 30)[0]], ['Today', 'Late', 'Later']);
+  eq('works for people who are never nudged', [plan({}, 0)[0], plan({ 'In touch?': 'Yes' }, 0)[0]], ['Today', 'Today']);
+  eq('without one, they stay quiet', [plan({}, null)[1], plan({ 'In touch?': 'Yes' }, null)[1]], [null, null]);
+
   section('referrals per job');
   const { JobRefs: JR } = require('../nudge/core.js');
   const jobs = [

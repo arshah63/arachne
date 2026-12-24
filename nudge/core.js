@@ -473,6 +473,8 @@ const Tracker = (() => {
       next = last ? last + (stage === 'Referrer' ? S.kwr : S.kwc) : today;
       action = stage === 'Referrer' ? 'Say thanks, share news' : "Check in, ask what's next";
     }
+    // A nudge you scheduled yourself (plan: { d: day, why, msg }) replaces the usual rhythm until it's done, whatever the stage.
+    if (p.plan && p.plan.d) { next = p.plan.d; action = p.plan.why || 'Your scheduled nudge'; }
     let status = '';
     if (next !== null) status = next < today ? 'Late' : next === today ? 'Today' : next - today <= S.win ? 'This week' : 'Later';
     const co = String(p.Company ?? '').trim();

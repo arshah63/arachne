@@ -81,6 +81,14 @@ const section = s => console.log('• ' + s);
   await X.setRaw(b, 'People', 'B4', undoRaw); ok('repair can be undone', !/ s=/.test(cellOf((await xml(b)).sheet, 'B4')));
   eq('formulas move like Excel moves them', X.shift(`SUM(A1,$B$2,C$3,'My A1 tab'!D4,"E5",LOG10(F6))`, 1, 1), `SUM(B2,$B$2,D$3,'My A1 tab'!E5,"E5",LOG10(G7))`);
 
+  section('scheduled nudges');
+  const plan = (v, d) => { const p = T.derive({ row: 2, Name: 'X', ...v, plan: d === null ? null : { d: today + d, why: 'Ask about Monday', msg: '' } }, S, TT, today); return [p.status, p.next === null ? null : p.next - today, p.action]; };
+  const late = { 'Connected?': 'Y', 'Connected date': today - 90 };
+  eq('replaces the usual rhythm', [plan(late, null)[0], plan(late, 4)], ['Late', ['This week', 4, 'Ask about Monday']]);
+  eq('due on the day, late after it', [plan(late, 0)[0], plan(late, -1)[0], plan(late, 30)[0]], ['Today', 'Late', 'Later']);
+  eq('works for people who are never nudged', [plan({}, 0)[0], plan({ 'In touch?': 'Yes' }, 0)[0]], ['Today', 'Today']);
+  eq('without one, they stay quiet', [plan({}, null)[1], plan({ 'In touch?': 'Yes' }, null)[1]], [null, null]);
+
   section('referrals per job');
   const { JobRefs: JR } = require('../nudge/core.js');
   const jobs = [

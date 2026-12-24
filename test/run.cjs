@@ -65,6 +65,11 @@ const section = s => console.log('• ' + s);
   const g2 = h => T.people(new Map([[1, row({ A: 'Name', B: 'Referral', C: h })], [2, row({ A: 'X', B: 3, C: 'A @ X' })]]), S, TT, today).col;
   eq('column names', ['Referred for', 'Referral For', 'Jobs Referred', 'Referred for (job)'].map(h => [g2(h)['Referred for'], g2(h).Referrals].join('')), ['CB', 'CB', 'CB', 'CB']);
 
+  section('finding a resume');
+  const rs = vm.createContext({ S: { resumes: [{ id: 'a', name: 'Process Engineer – Semiconductor', fileName: 'v7.pdf' }, { id: 'b', name: 'Quality Engineer', notes: 'medical devices' }, { id: 'c', name: '', fileName: 'Data Analyst.pdf' }] } });
+  vm.runInContext(html.match(/resLabel=r=>.*?(?=,canStore)/)[0].replace(/^/, 'const ') + ';' + html.match(/^const resFind=.*$/m)[0] + ';this.find=v=>resFind(v).map(r=>r.id).join("")', rs);
+  eq('by part of the name, file name or notes, in any order', ['', 'semi PROC', 'v7', 'medical', 'analyst', 'zzz'].map(rs.find), ['abc', 'a', 'a', 'b', 'c', '']);
+
   section('reading a posting');
   const start = html.indexOf('/* ===== job description parser (offline) ===== */'), end = html.indexOf('async function scanAI');
   const ctx = vm.createContext({ console, URL, Date, Math, JSON, RegExp, String, Number, Array, Object, Set, Map, isNaN, parseFloat, parseInt });

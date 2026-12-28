@@ -303,7 +303,9 @@ const NudgeCore = (env) => {
 
 // ---- Referrals per job: the tracker's "Referred for" cell, e.g. "Process Engineer @ Intel; Yield Engineer @ TSMC" ----
 const JobRefs = (() => {
-  const coKey = s => String(s || '').toLowerCase().replace(/[.,'’]/g, '').replace(/&/g, ' and ')
+  const coKeys = new Map(); // every page compares company names, thousands of times, so each name is worked out once
+  const coKey = s => { let k = coKeys.get(s); if (k === undefined) coKeys.set(s, k = coKey0(s)); return k; };
+  const coKey0 = s => String(s || '').toLowerCase().replace(/[.,'’]/g, '').replace(/&/g, ' and ')
     .replace(/\b(inc|llc|ltd|limited|corp|corporation|co|company|plc|gmbh|group|holdings|technologies|technology)\b/g, '').replace(/\s+/g, ' ').trim();
   const flat = s => String(s ?? '').toLowerCase().replace(/\s+/g, ' ').trim();
   const clean = s => String(s ?? '').replace(/[;\r\n]+/g, ',').replace(/\s+/g, ' ').trim();

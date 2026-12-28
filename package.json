@@ -26,6 +26,11 @@
       "icon.png",
       "nudge/**"
     ],
+    "afterPack": "./after-pack.js",
+    "electronLanguages": [
+      "en",
+      "en-US"
+    ],
     "win": {
       "target": "nsis",
       "icon": "icon.png"

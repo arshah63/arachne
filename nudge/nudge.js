@@ -1109,8 +1109,7 @@
       <div class="nxc-chips">${c.kind === 'person' ? `<span class="nx-chip nx-${esc(c.tone.replace(' ', ''))}">${esc(c.label)}</span>` : ''}${due}${c.relation ? `<span class="tag">${esc(c.relation)}</span>` : ''}${c.refs ? `<span class="nx-chip nx-Referrer">${c.refs} referral${c.refs > 1 ? 's' : ''}</span>` : ''}${c.warmth ? `<i class="nx-heat" style="display:inline" title="Warmth ${c.warmth} of 5">${'●'.repeat(c.warmth)}<span>${'●'.repeat(5 - c.warmth)}</span></i>` : ''}</div>${c.p ? refLine(c.p) : ''}
       <div class="nxc-f"><span>${c.last ? 'Last touch ' + esc(fmt(c.last)) : c.kind === 'job' ? 'Saved in a job' : 'No dates yet'}</span><span class="nxc-links">${c.p ? `<a href="#" onclick="event.stopPropagation();NX.refPick(${c.p.row});return false" title="Record which job they referred you for">＋ Referral</a>` : ''}${jobs}${li}${em}</span></div></div>`;
   }
-  function cBody() {
-    const l = cFiltered();
+  function cBody(l = cFiltered()) {
     if (!l.length) return `<div class="empty" style="grid-column:1/-1"><b>No one matches.</b><p class="m">${N.data || S.jobs.some(j => (j.contacts || []).length) ? 'Try a different search or filter.' : 'Connect your Excel tracker on the Nudge page, or add contacts inside a job.'}</p></div>`;
     if (C.web) return webHTML(l);
     if (!C.group) return l.slice(0, 400).map(cCard).join('');
@@ -1205,7 +1204,7 @@
   }
   function contacts() {
     overlay();
-    const all = allContacts(), n = all.length, tr = all.filter(c => c.kind === 'person').length, rep = all.filter(c => c.stage === 'Replied' || c.stage === 'In touch' || c.refs).length, touch = all.filter(c => c.p && c.p.inTouch).length, refs = all.reduce((t, c) => t + c.refs, 0), cos = new Set(all.map(c => c.company).filter(Boolean)).size;
+    const shown = cFiltered(), all = allContacts(), n = all.length, tr = all.filter(c => c.kind === 'person').length, rep = all.filter(c => c.stage === 'Replied' || c.stage === 'In touch' || c.refs).length, touch = all.filter(c => c.p && c.p.inTouch).length, refs = all.reduce((t, c) => t + c.refs, 0), cos = new Set(all.map(c => c.company).filter(Boolean)).size;
     const seg = (k, opts) => `<span class="nxc-seg">${opts.map(([v, l]) => `<button class="${C[k] === v ? 'on' : ''}" onclick="NX.cset('${k}',${JSON.stringify(v).replace(/"/g, '&quot;')})">${l}</button>`).join('')}</span>`;
     const note = api() && N.mode !== 'ready' ? `<div class="sub" style="margin:0 24px 14px">Connect your Excel tracker on the <a href="#" onclick="NX.show('today');return false">Nudge</a> page to see everyone you've reached out to here.</div>` : '';
     return `<div class="nxc-top"><h2>Network</h2>${N.mode === 'ready' ? `<button class="p" onclick="NX.edit()">＋ Add someone</button>` : ''}<span style="flex:1"></span><span class="nxc-seg">${[['web', '🕸 Webs'], ['cards', 'Cards'], ['company', 'By company']].map(([v, l]) => `<button class="${(C.web ? 'web' : C.group ? 'company' : 'cards') === v ? 'on' : ''}" onclick="NX.cview('${v}')">${l}</button>`).join('')}</span></div>
@@ -1214,8 +1213,8 @@
         ${seg('src', [['', 'Everyone'], ['tracker', 'Tracker'], ['jobs', 'Linked to jobs']])}
         <select onchange="NX.cset('stage',this.value)"><option value="">Every stage</option>${['Waiting', 'Accepted', 'Replied', 'Referrer', 'In touch', 'Gone quiet', 'Paused', 'Job contact'].map(x => `<option ${C.stage === x ? 'selected' : ''}>${x}</option>`).join('')}</select>
         <select onchange="NX.cset('sort',this.value)">${[['value', 'Most valuable'], ['recent', 'Recently in touch'], ['warmth', 'Warmest'], ['name', 'Name'], ['company', 'Company']].map(o => `<option value="${o[0]}" ${C.sort === o[0] ? 'selected' : ''}>Sort: ${o[1]}</option>`).join('')}</select>
-        <span class="m" id="nxc-n">${cFiltered().length} shown</span></div>
-      <div class="nxc-grid" id="nxc-body">${cBody()}</div>`;
+        <span class="m" id="nxc-n">${shown.length} shown</span></div>
+      <div class="nxc-grid" id="nxc-body">${cBody(shown)}</div>`;
   }
 
   window.rFollow = page;
@@ -1226,7 +1225,7 @@
     wayEdit: v => { N.wayMsg = v; },
     wayCopy: async row => { const t = N.wayMsg || ''; try { await navigator.clipboard.writeText(t); } catch (e) { const a = el('nx-way-msg'); if (a) { a.select(); document.execCommand('copy'); } } toast('Message copied. Paste it into LinkedIn, then click Mark as sent.'); },
     wayDone: row => { const p = byRow(row); if (p) fuSet(p, `Reached out to ${first(p)} about this job.`, { 'Last check-in': tday(), ...planDone(p) }); if (typeof drawJob === 'function' && cur) drawJob(); },
-    tq, contacts, cq: v => { C.q = v; const b = el('nxc-body'); if (b) b.innerHTML = cBody(); const n = el('nxc-n'); if (n) n.textContent = cFiltered().length + ' shown'; },
+    tq, contacts, cq: v => { C.q = v; const l = cFiltered(), b = el('nxc-body'); if (b) b.innerHTML = cBody(l); const n = el('nxc-n'); if (n) n.textContent = l.length + ' shown'; },
     cset: (k, v) => { C[k] = v; render(); },
     cview: v => { C.web = v === 'web'; C.group = v === 'company'; render(); },
     cweb: name => { C.web = false; C.group = true; C.q = name; render(); scrollTo(0, 0); },

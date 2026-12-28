@@ -19,6 +19,10 @@ const section = s => console.log('• ' + s);
   const html = R('index.html'), inline = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m => m[1]);
   inline.forEach((src, i) => { try { new vm.Script(src, { filename: 'index.html#' + i }); ok('index.html script ' + i, true); } catch (e) { ok('index.html script ' + i + ': ' + e.message, false); } });
 
+  // Electron doesn't support window.prompt(), so a button that uses it does nothing in the app.
+  const colFns = html.match(/^(?:function|const) (?:colDlg|saveCol|addCol)\b.*$/gm) || [];
+  ok('adding and renaming columns use the app\'s own dialog', colFns.length === 3 && !/^(?:function|const) \w*Col\b.*prompt\(/m.test(html), colFns.length);
+
   section('tracker reading');
   const { Tracker: T } = require('../nudge/core.js');
   const today = T.todaySerial(), S = T.settings(null), TT = T.tiers(null);

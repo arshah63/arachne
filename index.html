@@ -374,8 +374,13 @@ function star(id){const j=J(id);j.star=!j.star;render()}
 function delJob(){const j=J(cur);S.jobs=S.jobs.filter(x=>x.id!=cur);closeM();render();toast('Deleted “'+(j.title||'job')+'”',1)}
 function drop(e,c){const j=J(e.dataTransfer.getData('t'));if(j&&j.col!=c){moveJob(j,c);render();toast('Moved to '+colName(c),1)}else render()}
 function moveJob(j,c){log(j,`Moved ${colName(j.col)} → ${colName(c)}`);j.col=c;j.movedAt=new Date().toISOString();if(/^applied$/i.test(colName(c))&&!j.applied)j.applied=today()}
-function addCol(){const n=prompt('Column name');if(n){S.cols.push({id:uid(),name:n,color:COLORS[S.cols.length%8]});render()}}
-function renCol(id){const c=S.cols.find(c=>c.id==id),n=prompt('Rename',c.name);if(n){c.name=n;render()}}
+// Electron has no window.prompt(), so column names are typed in the app's own dialog.
+function colDlg(id){const c=S.cols.find(c=>c.id==id);$('#modal').innerHTML=`<div class="ov" onclick="if(event.target==this)closeM()"><form class="md" style="max-width:420px" onsubmit="event.preventDefault();saveCol('${c?c.id:''}')" onkeydown="if(event.key=='Escape')closeM()"><div class="mh"><h3 style="margin:0">${c?'Rename column':'New column'}</h3><button type="button" class="g" onclick="closeM()">✕</button></div>
+ <label class="lb" for="cn">Column name</label><input id="cn" value="${esc(c?c.name:'')}" autocomplete="off" style="width:100%">
+ <div class="mf"><button type="button" onclick="closeM()">Cancel</button><button class="p">${c?'Rename':'Add column'}</button></div></form></div>`;const e=$('#cn');e.focus();e.select()}
+function saveCol(id){const n=$('#cn').value.trim(),c=S.cols.find(c=>c.id==id);if(!n)return $('#cn').focus();if(c)c.name=n;else S.cols.push({id:uid(),name:n,color:COLORS[S.cols.length%8]});closeM();render();
+ if(!c){const e=$('.board .col:last-child');if(e)e.scrollIntoView({block:'nearest',inline:'end'});toast('Added column '+n,1)}}
+const addCol=()=>colDlg(),renCol=id=>colDlg(id);
 function mvCol(i,d){const k=i+d;if(k<0||k>=S.cols.length)return;[S.cols[i],S.cols[k]]=[S.cols[k],S.cols[i]];render()}
 function delCol(id){if(S.cols.length<2)return;const n=S.jobs.filter(j=>j.col==id).length;if(!confirm('Delete column?'+(n?` ${n} job(s) move to the first column.`:'')))return;S.cols=S.cols.filter(c=>c.id!=id);S.jobs.forEach(j=>{if(j.col==id)j.col=S.cols[0].id});render();toast('Column deleted',1)}
 /* ===== dashboard ===== */

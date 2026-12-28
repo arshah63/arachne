@@ -13,7 +13,7 @@ const section = s => console.log('• ' + s);
 
 (async () => {
   section('scripts parse');
-  for (const f of ['main.js', 'preload.js', 'ats.js', 'nudge/core.js', 'nudge/nudge.js']) {
+  for (const f of ['main.js', 'preload.js', 'ats.js', 'stages.js', 'nudge/core.js', 'nudge/nudge.js']) {
     try { new vm.Script(R(f), { filename: f }); ok(f, true); } catch (e) { ok(f + ': ' + e.message, false); }
   }
   const html = R('index.html'), inline = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m => m[1]);
@@ -121,6 +121,26 @@ const section = s => console.log('• ' + s);
   ok('no screen colours a person by stage alone', !/STAGE_COL\[[^\]]*\.stage\]|nx-\$\{esc\([^}]*\.stage/.test(R('nudge/nudge.js')));
   const g2 = h => T.people(new Map([[1, row({ A: 'Name', B: 'Referral', C: h })], [2, row({ A: 'X', B: 3, C: 'A @ X' })]]), S, TT, today).col;
   eq('column names', ['Referred for', 'Referral For', 'Jobs Referred', 'Referred for (job)'].map(h => [g2(h)['Referred for'], g2(h).Referrals].join('')), ['CB', 'CB', 'CB', 'CB']);
+
+  section('stages a job reached');
+  const St = require('../stages.js'), NOW = Date.parse('2026-12-28T12:00:00Z'), ago = d => new Date(NOW - d * 864e5).toISOString();
+  const SC = ['Saved', 'Applied', 'Screening', 'Interviewing', 'Offer', 'Closed'].map((name, i) => ({ id: 'c' + i, name }));
+  const mk = (col, added, moves, o) => ({ id: col + added, col, added: ago(added), applied: '', log: moves.map(m => ({ at: ago(m[0]), ...(typeof m[1] === 'string' ? { t: m[1] } : m[1]) })).reverse(), ...o });
+  const closedAfterInterview = mk('c5', 40, [[30, 'Moved Saved → Applied'], [20, 'Moved Applied → Interviewing'], [5, 'Moved Interviewing → Closed']]);
+  const clickedThrough = mk('c5', 40, [[30, 'Moved Saved → Applied'], [5, 'Moved Applied → Screening'], [4.9999, 'Moved Screening → Interviewing'], [4.9998, 'Moved Interviewing → Offer'], [4.9997, 'Moved Offer → Closed']]);
+  const got = (j, cols = SC) => { const r = St.reached(j, cols, NOW); return [r.applied, r.rank, r.replyDays]; };
+  eq('interview then closed still counts', got(closedAfterInterview), [true, 3, 10]);
+  eq('clicking through Offer is not an offer', got(clickedThrough), [true, 1, null]);
+  eq('saved only', got(mk('c0', 9, [])), [false, 0, null]);
+  eq('saved then closed: never applied', got(mk('c5', 9, [[3, 'Moved Saved → Closed']])), [false, 0, null]);
+  eq('added straight to Interviewing: no reply time', got(mk('c3', 9, [])), [true, 3, null]);
+  const renamed = SC.map(c => c.id === 'c3' ? { ...c, name: 'Talking', kind: 'interview' } : c);
+  eq('renamed column keeps its history', got(mk('c5', 9, [[8, { t: 'x', from: 'c1', to: 'c3' }], [2, { t: 'x', from: 'c3', to: 'c5' }]]), renamed).slice(0, 2), [true, 3]);
+  eq('deleted column keeps its history', got(mk('c5', 9, [[8, { t: 'x', from: 'c1', to: 'zz', toKind: 'interview' }], [2, { t: 'x', from: 'zz', fromKind: 'interview', to: 'c5' }]])).slice(0, 2), [true, 3]);
+  eq('group rates', (({ applied, reply, interview, offer }) => [applied, reply, interview, offer])(St.rates([closedAfterInterview, clickedThrough, mk('c0', 9, [])], SC, NOW)), [2, 1, 1, 0]);
+  const tm = St.times([closedAfterInterview, mk('c1', 12, []), mk('c1', 3, [])], SC, NOW), ap = tm.find(t => t.col.name === 'Applied');
+  eq('time in stage', [Math.round(ap.typical), ap.moved, ap.here.map(h => Math.round(h.days))], [10, 1, [12, 3]]);
+  eq('names understood', ['To apply', 'Phone screen', 'Final round', 'Offer declined', 'Rejected', 'Referral asked'].map(St.guess), ['saved', 'reply', 'interview', 'offer', 'closed', 'applied']);
 
   section('finding a resume');
   const rs = vm.createContext({ S: { resumes: [{ id: 'a', name: 'Process Engineer – Semiconductor', fileName: 'v7.pdf' }, { id: 'b', name: 'Quality Engineer', notes: 'medical devices' }, { id: 'c', name: '', fileName: 'Data Analyst.pdf' }] } });

@@ -90,6 +90,9 @@ the app restores the newest good backup by itself.
 - **Add job** → paste the posting's link and Arachne reads it. Some sites (Tesla, for example) may turn apps away: Arachne then keeps the link and
   gives you a button to open the posting in your browser. Copy the page, paste it in the box, and the fields fill in.
 - Add a posting link to a job and open it from the 🔗 on the card or the **Open posting** button.
+- **Columns:** *+ Column* adds one and ✎ edits it: name, color, position and what it **counts as** (Applied, Got a reply, Interviewing…), which the Dashboard rates use. Drag a column by its header to reorder. Follow-up warnings still look for a column named "Applied".
+- **Dashboard rates** count every stage a job ever reached, read from its Activity log, so an interview still counts after the job is closed. Stages a job sat in for under 2 minutes are ignored, because clicking › passes through them.
+- Dashboard → **Referred or cold** compares jobs someone referred you for with the rest (needs the Excel tracker). **Time in each stage** shows how long jobs usually stay before moving on, and which has waited longest.
 - Dashboard → **Your web** shows how many jobs sit in each stage.
 - Jobs from earlier versions load automatically; new fields just start empty.
 

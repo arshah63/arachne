@@ -366,6 +366,7 @@
   function refsShown() {
     const sig = N.data ? JSON.stringify([...refMap().by].map(([id, ps]) => [id, ps.map(p => p.Name)])) : '';
     if (sig === refSig) return; refSig = sig;
+    if (view === 'dashboard') return render();
     const a = document.activeElement;
     if (view === 'board' && !(a && a.closest && a.closest('#app') && /INPUT|TEXTAREA|SELECT/.test(a.tagName))) {
       const b = document.querySelector('.board'), x = b ? b.scrollLeft : 0, y = scrollY; render();
@@ -1233,7 +1234,7 @@
     peopleCount: () => (N.data ? N.data.list.length : 0),
     canUndo: () => N.undo.length > 0, canRedo: () => N.redo.length > 0,
     due: () => { const d = due(); return d.late + d.today; },
-    jobBox, jobBadge, refQ, refNew, refPick, refPQ, refPicked, refKey, fJobs, fJobAdd, fJobDel,
+    jobBox, jobBadge, refBy, refReady: () => N.mode === 'ready' && !!N.data, refQ, refNew, refPick, refPQ, refPicked, refKey, fJobs, fJobAdd, fJobDel,
     refSet: (row, id, on) => { const p = byRow(row), j = S.jobs.find(x => x.id === id); if (p && j) setRef(p, j, !!on); },
     lastUndo: () => (N.undo.length ? N.undo[N.undo.length - 1].at : 0),
     tier: (row, t) => setTier(row, t),

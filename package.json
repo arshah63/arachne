@@ -21,6 +21,7 @@
       "main.js",
       "ats.js",
       "preload.js",
+      "stages.js",
       "index.html",
       "icon.png",
       "nudge/**"

@@ -23,6 +23,9 @@ const section = s => console.log('• ' + s);
   const colFns = html.match(/^(?:function|const) (?:colDlg|saveCol|addCol)\b.*$/gm) || [];
   ok('adding and renaming columns use the app\'s own dialog', colFns.length === 3 && !/^(?:function|const) \w*Col\b.*prompt\(/m.test(html), colFns.length);
 
+  // Scroll snapping pulled the board back to where it was after a short sideways scroll.
+  ok('the board stays where you scroll it', !html.includes('scroll-snap'));
+
   const sal = html.match(/const sal=(j=>.*?\|\|0);/);
   ok('sorting by salary copes with a job that has none', !!sal && vm.runInNewContext(`[${sal[1]}].map(f => f({ salary: '' }) === 0 && f({ salary: '$90,000' }) === 90000)[0]`));
 

@@ -13,7 +13,7 @@ const section = s => console.log('• ' + s);
 
 (async () => {
   section('scripts parse');
-  for (const f of ['main.js', 'preload.js', 'ats.js', 'stages.js', 'nudge/core.js', 'nudge/nudge.js']) {
+  for (const f of ['main.js', 'preload.js', 'after-pack.js', 'ats.js', 'stages.js', 'nudge/core.js', 'nudge/nudge.js']) {
     try { new vm.Script(R(f), { filename: f }); ok(f, true); } catch (e) { ok(f + ': ' + e.message, false); }
   }
   const html = R('index.html'), inline = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m => m[1]);
@@ -22,6 +22,22 @@ const section = s => console.log('• ' + s);
   // Electron doesn't support window.prompt(), so a button that uses it does nothing in the app.
   const colFns = html.match(/^(?:function|const) (?:colDlg|saveCol|addCol)\b.*$/gm) || [];
   ok('adding and renaming columns use the app\'s own dialog', colFns.length === 3 && !/^(?:function|const) \w*Col\b.*prompt\(/m.test(html), colFns.length);
+
+  const sal = html.match(/const sal=(j=>.*?\|\|0);/);
+  ok('sorting by salary copes with a job that has none', !!sal && vm.runInNewContext(`[${sal[1]}].map(f => f({ salary: '' }) === 0 && f({ salary: '$90,000' }) === 90000)[0]`));
+
+  section('language files left out of the Mac app');
+  {
+    const os = require('os'), hook = require('../after-pack.js'), out = fs.mkdtempSync(path.join(os.tmpdir(), 'arachne-pack-'));
+    const res = path.join(out, 'Arachne.app/Contents/Frameworks/Electron Framework.framework/Versions/A/Resources');
+    const put = (...ls) => ls.forEach(l => { fs.mkdirSync(path.join(res, l + '.lproj'), { recursive: true }); fs.writeFileSync(path.join(res, l + '.lproj', 'locale.pak'), 'x'); });
+    const run = electronPlatformName => hook({ electronPlatformName, appOutDir: out, packager: { appInfo: { productFilename: 'Arachne' } } });
+    put('de', 'fr'); fs.writeFileSync(path.join(res, 'resources.pak'), 'x');
+    await run('darwin'); eq('nothing is removed when English is missing', fs.readdirSync(res).sort(), ['de.lproj', 'fr.lproj', 'resources.pak']);
+    put('en'); await run('win32'); eq('Windows builds are left alone', fs.readdirSync(res).length, 4);
+    await run('darwin'); eq('only English is kept', fs.readdirSync(res).sort(), ['en.lproj', 'resources.pak']);
+    fs.rmSync(out, { recursive: true });
+  }
 
   section('tracker reading');
   const { Tracker: T } = require('../nudge/core.js');
